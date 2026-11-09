@@ -68,17 +68,22 @@ def _count_sites_chunk(arg: tuple[str, int, int, dict[int, list[int]]]) -> dict:
     params = K._W["params"]
     clen = fa.get_reference_length(contig)
     ref_codes = encode(fa.fetch(contig, cs, ce).upper())
-    batch = gather_reads(bam, contig, cs, ce, track_dups=cfg.max_dup > 0, max_dup=cfg.max_dup, want_gene=False,
-                         gene_names={})
-    cnt = None
+    want_gene = genes is None and cfg.have_zg  # ZG tag (meRanT): only needed without a GTF gene lookup
+    gene_names: dict[str, int] = {}
+    batch = gather_reads(bam, contig, cs, ce, track_dups=cfg.max_dup > 0, max_dup=cfg.max_dup,
+                         want_gene=want_gene, gene_names=gene_names)
+    cnt = gene_last = None
     if batch.n:
         ref_ext, ext_start = None, 0
         if params.per_read_ref:
             ext_start = max(0, min(cs, int(batch.start.min())))
             ref_ext = encode(fa.fetch(contig, ext_start, min(clen, max(ce, batch.max_end))).upper())
-        cnt = count_region(batch, ref_codes, cs, ce, params, ref_ext, ext_start)[1]
+        cnt, gene_last = count_region(batch, ref_codes, cs, ce, params, ref_ext, ext_start)[1:3]
     if cnt is None:
         cnt = np.zeros((ce - cs, 2, 5), np.int32)
+    if gene_last is None:
+        gene_last = np.full(ce - cs, -1, np.int32)
+    gene_rev = {v: k for k, v in gene_names.items()}
     if cfg.local_bg > 0:
         W = cfg.local_bg
         cntL = K._flank_counts(contig, cs - W, cs, clen, bam, fa, params)
@@ -97,13 +102,19 @@ def _count_sites_chunk(arg: tuple[str, int, int, dict[int, list[int]]]) -> dict:
             lnc = K._local_nonconv(cnt, cntL, cntR, s, rb_ext, cfg.local_bg, cfg.local_bg_min, cfg.aza)[idx]
         else:
             lnc = np.full(idx.size, np.nan)
-        cg = (K.gene_lookup(genes, contig, s, pos) if genes is not None else np.full(idx.size, -1, np.int64))
+        if genes is not None:
+            gl = K.gene_lookup(genes, contig, s, pos)
+            gnames = [genes.names[g] if g >= 0 else "-" for g in gl]
+        elif want_gene:
+            gnames = [gene_rev.get(int(gene_last[i]), "-") for i in idx]
+        else:
+            gnames = ["-"] * idx.size
         tot = cnt[idx, s, :].sum(axis=1)
         cC = cnt[idx, s, C].astype(np.int64)
         co = cnt[idx, s, conv].astype(np.int64)
         for k in range(idx.size):
             rows.append((int(pos[k]), s, "ACGTN"[rb[idx[k]]], int(tot[k]), int(cC[k]), int(co[k]), float(lnc[k]),
-                         int(cg[k])))
+                         gnames[k]))
     return {"contig": contig, "rows": rows}
 
 
@@ -155,14 +166,12 @@ def run_counts(cfg: K.CallConfig, targets: list[str], lengths: dict[str, int], g
             consume(r)
 
     ensure_dir(os.path.dirname(cfg.out or ".") or ".")
-    names = genes.names if genes is not None else []
     with open(cfg.out, "w") as fh:
         fh.write("#" + "\t".join(COUNTS_HEADER) + "\n")
         # the sites file order is kept per contig by position and strand
         for contig in targets + [c for c in sites if c not in tset]:
             rows = sorted(results.get(contig, []), key=lambda r: (r[0], r[1]))
-            for pos, s, rb, tot, cC, co, lnc, cg in rows:
-                gene = names[cg] if 0 <= cg < len(names) else "-"
+            for pos, s, rb, tot, cC, co, lnc, gene in rows:
                 if cfg.conversion_rate and cfg.conversion_rate > 0:
                     cr = cfg.conversion_rate
                 else:

@@ -647,7 +647,9 @@ For M and MV sites:
 * **`--gene-conv-rate --gtf genes.gtf`:** the conversion rate of each gene (`gene` features of the
   GTF) is estimated from all covered reference Cs of the gene on its strand, as 1 - ΣC / Σ(C+T).
   It replaces the global rate. Sites outside genes use the intergenic rate. The column CR reports
-  the rate used.
+  the rate used. **`--gene-conv-rate --zg`** (no `--gtf` needed) does the same from the gene each
+  read was aligned to (the ZG tag, meRanT/transcriptome alignments) instead of a GTF position
+  lookup; reads with no ZG tag (or `--tref` alignments without `--zg`) count as intergenic.
 * **`--fdr F`:** Benjamini-Hochberg control over all tested sites, using p-value_mState, or
   p-value_mRate with `--fdr-rate`. The significant sites are written to `<out>_FDR_<F>.txt` (and
   BED files).
@@ -692,7 +694,7 @@ This prints only the summary. "Total C to T conversion rate estimated" is the ra
 | `--local-bg`, `--local-bg-min` | – | off, 20 | Local non-conversion background: window (+-bases) and minimum C+T observations. |
 | `--max-dup` | `-md` | 0 (off) | Maximum duplicates per position. |
 | `--conversion-rate` | `-cr` | – | Global conversion rate (0 < CR ≤ 1). |
-| `--gene-conv-rate`, `--gtf` | `-gcr`, `-gtf` | off | Gene-specific conversion rates. |
+| `--gene-conv-rate`, `--gtf` | `-gcr`, `-gtf` | off | Gene-specific conversion rates (`--gtf`, or `--zg` without a GTF). |
 | `--calc-conv-rate`, `--control-seq-id` | `-ccr`, `-cSeqID` | off | Estimate the conversion rate from control sequences. |
 | `--error-interval` | `-ei` | 0 | Error interval for p-value_mRate. |
 | `--fisher` | `-fet` | off | Fisher's exact test for p-value_mState. |

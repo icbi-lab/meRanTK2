@@ -224,6 +224,9 @@ being reverse complemented into dovetailing pairs. 84% of the Perl FDR 0.01 site
     * The Perl implementation forked one process per gene and kept the counts of a random gene
       of each process. Its intergenic pool consisted only of positions inside gene regions, and a
       strand with a single gene captured every downstream position.
+    * **New:** `--gene-conv-rate` also works without a GTF when `--zg` is given (meRanT/
+      transcriptome alignments): the gene is the one the read was aligned to (the ZG tag), not a
+      GTF position lookup. Perl meRanTK had no gene-specific conversion rate for `-tref` mode.
 12. **Aza mode.** For `MV` sites the gene-specific CR used in the statistics is now also reported
     in the CR column.
 13. **Summary.** "Total analyzed C to T conversion rate" is now 1 - C/(C+T). It used to be

@@ -193,3 +193,63 @@ def test_counts_only_matches_call(tmp_path):
         assert c["CR"] == r[9]
     assert rows["29"]["C_count"] == "0" and rows["29"]["conv_count"] == "20"
     assert rows["101"]["cov"] == "0" and rows["101"]["refBase"] == "C"
+
+
+def test_gene_conv_rate_zg(tmp_path):
+    """--gene-conv-rate without a GTF, using the ZG tag (meRanT/transcriptome alignments): the per gene
+    background is estimated from the gene the read was aligned to, not from a GTF position lookup."""
+    fa = str(tmp_path / "ref.fa")
+    write_fasta(fa, {"chr1": REF})
+    reads = []
+    # gene GA: well converted except the candidate site (20, 24)
+    for i in range(20):
+        r = _read(f"a{i}", unconverted={20, 24} if i < 8 else set(), start=15, length=30)
+        r["tags"] = {"ZG": "GA"}
+        reads.append(r)
+    # gene GB: the same candidate rate at 150, but a noisy background at 100/110 (<= c_cutoff unconverted
+    # reference Cs per read, so the background reads are not themselves dropped by the per read filter)
+    for i in range(20):
+        unconv = ({150} if i < 8 else set()) | ({100, 110} if i < 10 else set())
+        r = _read(f"b{i}", unconverted=unconv, start=95, length=60)
+        r["tags"] = {"ZG": "GB"}
+        reads.append(r)
+    bam = str(tmp_path / "x.bam")
+    write_bam(bam, [("chr1", L)], reads)
+    out = str(tmp_path / "calls.txt")
+    kw = dict(bam=bam, fasta=fa, tref=True, have_zg=True, min_cov=10, min_c=3, conversion_rate=0.99,
+              min_meth_rate=0.2, gene_conv_rate=True)
+    res = run_call(CallConfig(out=out, **kw), out=open(os.devnull, "w"))  # no CallError: --zg needs no --gtf
+    assert os.path.exists(res["gene_cr_tsv"])
+    cr = {}
+    with open(res["gene_cr_tsv"]) as fh:
+        next(fh)
+        for line in fh:
+            g, _c, _ct, rate = line.rstrip("\n").split("\t")[:4]
+            cr[g] = float(rate)
+    assert set(cr) == {"GA", "GB"}  # gene *names*, not GTF ids
+    assert cr["GB"] < cr["GA"]  # GB's extra unconverted background lowers its conversion rate
+
+    called = [ln.rstrip("\n").split("\t") for ln in open(out) if not ln.startswith("#")]
+    rows = {int(r[1]): dict(zip(("pos", "x", "strand", "ref", "cov", "C_count", "rate", "mut_nr", "mut_rate",
+                                "cr"), r, strict=False)) for r in called}
+    hdr = open(out).readline().lstrip("#").rstrip("\n").split("\t")
+    rows = {int(r[hdr.index("refPos")]): dict(zip(hdr, r, strict=True)) for r in called}
+    assert {21, 151} <= set(rows)
+    # same supporting counts and rate, but GB's noisier background makes its site less significant
+    assert rows[21]["C_count"] == rows[151]["C_count"] and rows[21]["geneName"] == "GA" \
+        and rows[151]["geneName"] == "GB"
+    assert float(rows[151]["p-value_mState"]) > float(rows[21]["p-value_mState"])
+
+    # counts-only with the gene_cr_table reuses the same (name-keyed) per-gene rates
+    sites = str(tmp_path / "sites.txt")
+    with open(sites, "w") as fh:
+        fh.write("#SeqID\trefPos\trefStrand\nchr1\t21\t+\nchr1\t151\t+\n")
+    cout = str(tmp_path / "counts.txt")
+    run_call(CallConfig(out=cout, sites=sites, counts_only=True, gene_cr_table=res["gene_cr_tsv"], **kw),
+             out=open(os.devnull, "w"))
+    with open(cout) as fh:
+        chdr = fh.readline().lstrip("#").rstrip("\n").split("\t")
+        crows = {r[1]: dict(zip(chdr, r, strict=True)) for r in (ln.rstrip("\n").split("\t") for ln in fh)}
+    assert crows["21"]["geneName"] == "GA" and crows["151"]["geneName"] == "GB"
+    assert abs(float(crows["21"]["CR"]) - cr["GA"]) < 1e-3  # counts.txt rounds CR to 3 significant digits
+    assert abs(float(crows["151"]["CR"]) - cr["GB"]) < 1e-3

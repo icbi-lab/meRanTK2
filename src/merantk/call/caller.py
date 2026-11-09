@@ -360,7 +360,7 @@ def process_chunk(chunk: tuple[str, int, int]) -> dict:
     aza = cfg.aza
     stats = res["stats"]
     cand_parts = []
-    gene_c: dict[int, list[int]] = {}
+    gene_c: dict[int | str, list[int]] = {}
     inter = [0, 0]
     for s in (0, 1) if cfg.gref else (0,):
         cs_counts = cnt[:, s, :]
@@ -389,6 +389,19 @@ def process_chunk(chunk: tuple[str, int, int]) -> dict:
                 ingene = gl >= 0
                 for g, c_, ct_ in zip(gl[ingene], cC[idx][ingene], (cC + cT)[idx][ingene], strict=True):
                     acc = gene_c.setdefault(int(g), [0, 0])
+                    acc[0] += int(c_)
+                    acc[1] += int(ct_)
+                inter[0] += int(cC[idx][~ingene].sum())
+                inter[1] += int((cC + cT)[idx][~ingene].sum())
+        elif cfg.gene_conv_rate and cfg.have_zg:
+            # no GTF: use the gene the read was aligned to (meRanT --zg, transcriptome). gene_last holds
+            # ids local to this chunk's gene_names/gene_rev; accumulate by the (globally consistent) name.
+            idx = np.flatnonzero(isC)
+            if idx.size:
+                gl = gene_last[idx]
+                ingene = gl >= 0
+                for g, c_, ct_ in zip(gl[ingene], cC[idx][ingene], (cC + cT)[idx][ingene], strict=True):
+                    acc = gene_c.setdefault(gene_rev[int(g)], [0, 0])
                     acc[0] += int(c_)
                     acc[1] += int(ct_)
                 inter[0] += int(cC[idx][~ingene].sum())
@@ -482,8 +495,12 @@ def process_chunk(chunk: tuple[str, int, int]) -> dict:
             gn = [gene_rev.get(int(gene_last[i]), "-") for i in idx]
         else:
             gn = ["-"] * idx.size
-        cgene = (gene_lookup(genes, contig, s, idx + cs + 1) if (cfg.gene_conv_rate and genes is not None)
-                 else np.full(idx.size, -1, np.int64))
+        if cfg.gene_conv_rate and genes is not None:
+            cgene = gene_lookup(genes, contig, s, idx + cs + 1)
+        elif cfg.gene_conv_rate and cfg.have_zg:
+            cgene = gn  # the gene name is already the accumulation key, see above
+        else:
+            cgene = np.full(idx.size, -1, np.int64)
         if cfg.local_bg > 0:
             rb_ext = ref_e if s == 0 else np.where(ref_e < 4, 3 - ref_e, 4).astype(np.uint8)
             lnc = _local_nonconv(cnt, cntL, cntR, s, rb_ext, cfg.local_bg, cfg.local_bg_min, aza)[idx]
@@ -715,8 +732,9 @@ def _validate(cfg: CallConfig) -> None:
         raise CallError("please specify only one type of reference: --gref | --tref")
     if not cfg.out and not cfg.calc_conv_rate:
         raise CallError("No result file specified")
-    if cfg.gene_conv_rate and not (cfg.gtf and os.access(cfg.gtf, os.R_OK)):
-        raise CallError("Can not use gene conversion rate w/o GTF file: please provide --gtf <gtffile>")
+    if cfg.gene_conv_rate and not cfg.have_zg and not (cfg.gtf and os.access(cfg.gtf, os.R_OK)):
+        raise CallError("Can not use gene conversion rate w/o GTF file: please provide --gtf <gtffile>, or "
+                        "--zg if the reads were aligned to a transcriptome (meRanT, the ZG tag names the gene)")
 
 
 def _out_paths(cfg: CallConfig) -> dict[str, str]:
@@ -902,7 +920,7 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
     else:
         regions = [(t, 0, lengths[t]) for t in targets]
 
-    genes = read_gtf_genes(cfg.gtf) if cfg.gene_conv_rate else None
+    genes = read_gtf_genes(cfg.gtf) if (cfg.gene_conv_rate and cfg.gtf) else None
     if cfg.counts_only:
         from .counts import run_counts
 
@@ -933,7 +951,7 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
     nchist = np.zeros((NC_HIST + 1, NC_HIST + 1), np.int64)
     chist = np.zeros(COV_HIST + 1, np.int64)
     all_cands: list[dict] = []
-    gene_acc: dict[int, list[int]] = {}
+    gene_acc: dict[int | str, list[int]] = {}
     inter = [0, 0]
 
     def consume(r: dict) -> None:
@@ -969,7 +987,7 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
         log.warning("%d read bases skipped: mate mapped in wrong direction", wrong_dir)
 
     # ---------------------------------------------------------------- statistics
-    gene_rate: dict[int, float] = {}
+    gene_rate: dict[int | str, float] = {}
     inter_rate = 0.0
     if cfg.gene_conv_rate:
         for g, (c_, ct_) in gene_acc.items():
@@ -995,9 +1013,10 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
         cr = np.full(n, cfg.conversion_rate, dtype=np.float64)
         ns = cd["need_stats"]
         if cfg.gene_conv_rate:
+            # cgene is an int gene id (--gtf, -1: intergenic) or a gene name (--zg, "-": no gene)
             for i in np.flatnonzero(ns):
-                g = int(cd["cgene"][i])
-                cr[i] = 1 - (gene_rate[g] if g in gene_rate else inter_rate)
+                g = cd["cgene"][i]
+                cr[i] = 1 - gene_rate.get(g if isinstance(g, str) else int(g), inter_rate)
         lnc = np.asarray(cd["local_nc"], dtype=np.float64)
         if cfg.local_bg > 0:
             # the larger of the gene (or global) and the local non-conversion rate is the background
@@ -1101,7 +1120,7 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
     gene_cr_tsv = None
     if paths.get("res"):
         root = _strip_txt(paths["res"])
-        if cfg.gene_conv_rate and genes is not None:
+        if cfg.gene_conv_rate and (genes is not None or cfg.have_zg):
             gene_cr_tsv = _write_gene_cr(root + "_gene_cr.tsv", genes, gene_acc, inter)
         stats_tsv = rep.write_tsv(root + "_stats.tsv")
         print(f"Summary table: {stats_tsv}", file=out)
@@ -1250,14 +1269,17 @@ def _plots(cfg: CallConfig, root: str, heading: str, rstat: np.ndarray, chist: n
     return hist_tsv, P.save(fig, root + "_stats.png")
 
 
-def _write_gene_cr(path: str, genes: GeneTable, gene_acc: dict, inter: list) -> str:
-    """Conversion rate per gene: gene, unconverted (C), C + converted (T), rate; the intergenic Cs last."""
+def _write_gene_cr(path: str, genes: GeneTable | None, gene_acc: dict, inter: list) -> str:
+    """Conversion rate per gene: gene, unconverted (C), C + converted (T), rate; the intergenic Cs last.
+    ``gene_acc`` is keyed by GTF gene id (``genes`` given) or directly by gene name (--zg, ``genes`` is
+    None)."""
     with open(path, "w") as fh:
         fh.write("gene\tC\tC+T\tconversion_rate\n")
         for g in sorted(gene_acc):
             c_, ct_ = gene_acc[g]
             if ct_ > 0:
-                fh.write(f"{genes.names[g]}\t{c_}\t{ct_}\t{1 - c_ / ct_:.6f}\n")
+                name = genes.names[g] if genes is not None else g
+                fh.write(f"{name}\t{c_}\t{ct_}\t{1 - c_ / ct_:.6f}\n")
         if inter[1] > 0:
             fh.write(f"{INTERGENIC}\t{inter[0]}\t{inter[1]}\t{1 - inter[0] / inter[1]:.6f}\n")
     return path
