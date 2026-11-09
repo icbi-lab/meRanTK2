@@ -1,0 +1,21 @@
+Bootstrap: docker
+From: condaforge/miniforge3:24.9.2-0
+
+%files
+    environment.yml /opt/merantk/environment.yml
+    src /opt/merantk/src
+    pyproject.toml /opt/merantk/pyproject.toml
+
+%post
+    mamba env create -y -f /opt/merantk/environment.yml
+    /opt/conda/envs/merantk-py/bin/pip install --no-deps /opt/merantk
+    mamba clean -a -y
+
+%environment
+    export PATH=/opt/conda/envs/merantk-py/bin:$PATH
+
+%runscript
+    exec "$@"
+
+%test
+    merantk --version

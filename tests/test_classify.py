@@ -1,0 +1,173 @@
+import os
+
+import pysam
+
+from merantk.annotate.annotate import AnnotateConfig, run_annotate
+from merantk.annotate.classify import KnownSites, motif_class, read_gene_model, read_motifs
+
+GTF = "\n".join("\t".join(f) for f in [
+    # gene A (+): exons 1000-1199, 1500-2000; CDS 1100-1199, 1500-1799 -> 5'UTR 100, CDS 400, 3'UTR 201 nt
+    ["chr1", "t", "gene", "1000", "2000", ".", "+", ".", 'gene_id "A"; gene_name "GA"; gene_type "protein_coding";'],
+    ["chr1", "t", "exon", "1000", "1199", ".", "+", ".", 'gene_id "A"; transcript_id "tA";'],
+    ["chr1", "t", "exon", "1500", "2000", ".", "+", ".", 'gene_id "A"; transcript_id "tA";'],
+    ["chr1", "t", "CDS", "1100", "1199", ".", "+", ".", 'gene_id "A"; transcript_id "tA";'],
+    ["chr1", "t", "CDS", "1500", "1799", ".", "+", ".", 'gene_id "A"; transcript_id "tA";'],
+    # gene B (-): non-coding, single exon
+    ["chr1", "t", "gene", "3000", "3500", ".", "-", ".", 'gene_id "B"; gene_name "GB"; gene_type "lncRNA";'],
+    ["chr1", "t", "exon", "3000", "3500", ".", "-", ".", 'gene_id "B"; transcript_id "tB";'],
+    # gene C (-): exon 5000-5299, CDS 5050-5249 -> 5'UTR 5250-5299 (50 nt), CDS 200, 3'UTR 5000-5049
+    ["chr1", "t", "gene", "5000", "5299", ".", "-", ".", 'gene_id "C"; gene_name "GC"; gene_type "protein_coding";'],
+    ["chr1", "t", "exon", "5000", "5299", ".", "-", ".", 'gene_id "C"; transcript_id "tC";'],
+    ["chr1", "t", "CDS", "5050", "5249", ".", "-", ".", 'gene_id "C"; transcript_id "tC";'],
+]) + "\n"
+
+
+def test_regions_and_metagene(tmp_path):
+    g = tmp_path / "g.gtf"
+    g.write_text(GTF)
+    m = read_gene_model(str(g))
+    r = m.classify("chr1", 1050, "+")
+    assert r[:4] == ("A", "GA", "protein_coding", "5'UTR") and abs(r[4] - 0.5) < 1e-9
+    r = m.classify("chr1", 1150, "+")
+    assert r[3] == "CDS" and abs(r[4] - (1 + 50 / 400)) < 1e-9
+    assert m.classify("chr1", 1300, "+")[3] == "intron" and m.classify("chr1", 1300, "+")[4] is None
+    r = m.classify("chr1", 1900, "+")
+    assert r[3] == "3'UTR" and abs(r[4] - (2 + 100 / 201)) < 1e-9
+    assert m.classify("chr1", 3100, "-")[3:] == ("ncRNA_exon", None)
+    assert m.classify("chr1", 3100, "+")[3] == "intergenic"  # the gene is on the other strand
+    assert m.classify("chr1", 3100, ".")[3] == "ncRNA_exon"
+    r = m.classify("chr1", 5280, "-")  # minus strand: the 5'UTR has the high coordinates
+    assert r[3] == "5'UTR" and abs(r[4] - 19 / 50) < 1e-9
+    assert m.classify("chr1", 5010, "-")[3] == "3'UTR"
+    assert m.classify("chr2", 5, "+")[3] == "intergenic"
+
+
+def test_motif_classes():
+    motifs = read_motifs()
+    assert motif_class("aaCtccaa", motifs) == "CUCCA-overlap"  # site = first C of CTCCA
+    assert motif_class("ctCcaaaa", motifs) == "CUCCA-overlap"  # second C
+    assert motif_class("ctcCaaaa", motifs) == "CUCCA-overlap"  # last C
+    assert motif_class("aaagCaaa", motifs) == "other"
+    assert motif_class("C", motifs) == "other"
+
+
+def test_known_sites(tmp_path):
+    b = tmp_path / "k.bed"
+    b.write_text("chr1\t1049\t1050\tk1\t0\t+\nchr1\t1999\t2000\tk2\t0\t-\n")
+    k = KnownSites(str(b))
+    assert k.overlaps("chr1", 1050, "+") and not k.overlaps("chr1", 1050, "-")
+    assert k.overlaps("chr1", 2000, "-") and not k.overlaps("chr1", 1051, "+")
+
+
+def test_classify_table(tmp_path):
+    g = tmp_path / "g.gtf"
+    g.write_text(GTF)
+    tab = tmp_path / "calls.txt"
+    tab.write_text("#SeqID\trefPos\trefStrand\tseqContext\n"
+                   "chr1\t1050\t+\taaCtccaa\nchr1\t1150\t+\tgcgtCgatc\nchr1\t1900\t+\taaaaCaaaa\nchr1\t3100\t-\tcccCggg\n"
+                   "chr1\t9000\t+\ttttCttt\n")
+    vcf = tmp_path / "v.vcf"
+    vcf.write_text("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=10000>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                   "chr1\t1150\t.\tC\tT\t.\t.\t.\nchr1\t1900\t.\tCA\tC\t.\t.\t.\n")
+    pysam.tabix_index(str(vcf), preset="vcf", force=True)
+    bed = tmp_path / "k.bed"
+    bed.write_text("chr1\t1049\t1050\tk1\t0\t+\n")
+    out = str(tmp_path / "annot.txt")
+    prefix = str(tmp_path / "sum")
+    n = run_annotate(AnnotateConfig(gff=str(g), gtf=True, tab=str(tab), classify=True, out=out, summary=prefix,
+                                    snp_vcf=str(vcf) + ".gz", known_sites=str(bed)))
+    assert n == 5
+    rows = [ln.rstrip("\n").split("\t") for ln in open(out)]
+    hdr = rows[0][0:1] + rows[0][1:]
+    assert hdr[-8:] == ["gene_id", "gene_name", "gene_type", "region", "metagene", "motif", "known_site", "snp"]
+    d = [dict(zip([h.lstrip("#") for h in rows[0]], r, strict=True)) for r in rows[1:]]
+    assert [x["region"] for x in d] == ["5'UTR", "CDS", "3'UTR", "ncRNA_exon", "intergenic"]
+    assert d[0]["motif"] == "CUCCA-overlap" and d[0]["known_site"] == "1" and d[0]["snp"] == "0"
+    assert d[1]["snp"] == "1" and d[2]["snp"] == "0"  # an indel is no SNV
+    stats = {r.split("\t")[1]: r.split("\t")[2] for r in open(prefix + "_annot_stats.tsv").read().splitlines()[1:]}
+    assert stats["sites"] == "5" and stats["CDS"] == "1" and stats["intergenic"] == "1"
+    assert stats["sites overlapping a SNP"] == "1"
+    assert os.path.getsize(prefix + "_annot_stats.png") > 0
+    hist = [ln.split("\t") for ln in open(prefix + "_annot_hist.tsv").read().splitlines()[1:]]
+    assert sum(int(y) for h, _, y in hist if h == "region") == 5
+
+
+def test_structure_flag(tmp_path):
+    import pytest
+
+    pytest.importorskip("RNA")
+    from conftest import write_fasta
+
+    # a hairpin: stem GGGGCCCC... the site (G, plus strand) sits in the stem, the poly-A is unpaired
+    stem = "GGGCGCGGAC"
+    loop = "UUCG".replace("U", "T")
+    seq = "A" * 30 + stem + loop + "GTCCGCGCCC" + "A" * 30
+    fa = str(tmp_path / "g.fa")
+    write_fasta(fa, {"chr1": seq})
+    g = tmp_path / "g.gtf"
+    g.write_text('chr1\tt\tgene\t1\t%d\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "lncRNA";\n' % len(seq))
+    tab = tmp_path / "calls.txt"
+    tab.write_text(f"#SeqID\trefPos\trefStrand\nchr1\t{30 + 3 + 1}\t+\nchr1\t10\t+\n")
+    out = str(tmp_path / "o.txt")
+    from merantk.annotate.classify import classify_table
+
+    cfg = AnnotateConfig(gff=str(g), gtf=True, tab=str(tab), classify=True, out=out, structure=40, genome=fa,
+                         summary=str(tmp_path / "s"))
+    classify_table(cfg)
+    rows = [ln.rstrip("\n").split("\t") for ln in open(out)]
+    assert rows[0][-2:] == ["struct_paired", "struct_pair_prob"]
+    stem_site, loop_site = rows[1], rows[2]
+    assert stem_site[-2] == "1" and float(stem_site[-1]) > 0.5
+    assert loop_site[-2] == "0" and float(loop_site[-1]) < 0.2
+
+
+def test_logo_density_biotype(tmp_path):
+    import numpy as np
+    import pytest
+    from conftest import write_fasta
+
+    from merantk.annotate.classify import metagene_density, read_context
+    from merantk.core import logo as L
+
+    assert read_context("aaaaaCgggggt", 5) == "AAAAACGGGGG" and read_context("aaCtt", 5) is None
+    # information content: a fixed base, with the small-sample correction e(n)
+    cnt = np.array([[0, 100, 0, 0], [25, 25, 25, 25], [0, 0, 0, 0]])
+    ic = L.information(cnt)
+    assert ic[0] == pytest.approx(2 - 3 / (2 * np.log(2) * 100)) and ic[1] == pytest.approx(0, abs=0.05) and ic[2] == 0
+    # density: integrates to 1 over [0, 3], peak where the sites are, no drop at the ends (reflection)
+    rng = np.random.default_rng(0)
+    x, d = metagene_density(list(rng.uniform(0, 0.2, 400)) + list(rng.uniform(2.8, 3.0, 400)))
+    assert (d * 3 / len(d)).sum() == pytest.approx(1.0, abs=0.01) and d[0] > d[len(d) // 2] * 5
+    assert d[0] > 0.6 and d[-1] > 0.6 and metagene_density([1.0]) is None
+
+    # sites on a genome with a CUCCA-like C context; the short seqContext is completed from the genome
+    seq = "".join(rng.choice(list("ACGT"), 400))
+    sites = [60, 120, 180, 240]
+    seq = list(seq)
+    for p in sites:
+        seq[p - 1] = "C"
+        seq[p] = "T"  # the base after the site: T -> shows as U at +1
+    seq = "".join(seq)
+    fa = str(tmp_path / "g.fa")
+    write_fasta(fa, {"chr1": seq})
+    g = tmp_path / "g.gtf"
+    g.write_text('chr1\tt\tgene\t1\t200\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "protein_coding";\n'
+                 'chr1\tt\texon\t1\t200\t.\t+\t.\tgene_id "A"; transcript_id "TA";\n'
+                 'chr1\tt\tCDS\t50\t150\t.\t+\t.\tgene_id "A"; transcript_id "TA";\n'
+                 'chr1\tt\tgene\t201\t400\t.\t+\t.\tgene_id "B"; gene_name "GB"; gene_type "lncRNA";\n'
+                 'chr1\tt\texon\t201\t400\t.\t+\t.\tgene_id "B"; transcript_id "TB";\n')
+    tab = tmp_path / "calls.txt"
+    tab.write_text("#SeqID\trefPos\trefStrand\tseqContext\n" + "".join(f"chr1\t{p}\t+\taaCtt\n" for p in sites))
+    prefix = str(tmp_path / "s")
+    res = run_annotate(AnnotateConfig(gff=str(g), gtf=True, tab=str(tab), classify=True, out=str(tmp_path / "o.txt"),
+                                      summary=prefix, genome=fa, logo_flank=5))
+    assert res == 4
+    pfm = [ln.split("\t") for ln in open(prefix + "_logo_pfm.tsv").read().splitlines()[1:]]
+    assert len(pfm) == 11 and pfm[5][2] == "4" and pfm[6][4] == "4"  # C at 0 and T (U) at +1 in all 4 sites
+    assert os.path.getsize(prefix + "_logo.png") > 0 and os.path.getsize(prefix + "_annot_stats.png") > 0
+    stats = [r.split("\t") for r in open(prefix + "_annot_stats.tsv").read().splitlines()[1:]]
+    flat = {r[1]: r[2] for r in stats if len(r) > 2}
+    assert flat["protein_coding sites"] == "3" and flat["lncRNA sites"] == "1" and flat["lncRNA genes"] == "1"
+    hist = [ln.split("\t") for ln in open(prefix + "_annot_hist.tsv").read().splitlines()[1:]]
+    assert {h for h, _, _ in hist} >= {"biotype", "metagene", "logo_A", "logo_U"}
+    assert dict((x, int(y)) for h, x, y in hist if h == "biotype") == {"protein_coding": 3, "lncRNA": 1}

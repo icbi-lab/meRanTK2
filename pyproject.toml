@@ -1,0 +1,72 @@
+[build-system]
+requires = ["hatchling>=1.18"]
+build-backend = "hatchling.build"
+
+[project]
+name = "merantk"
+dynamic = ["version"]
+description = "meRanTK: RNA bisulfite / Aza-IP sequencing read mapping and m5C calling toolkit"
+readme = "README.md"
+license = { text = "GPL-3.0-or-later" }
+authors = [{ name = "Dietmar Rieder", email = "dietmar.rieder@i-med.ac.at" }]
+requires-python = ">=3.10"
+classifiers = [
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "pysam>=0.22",
+    "numpy>=1.24",
+    "numba>=0.58",
+    "scipy>=1.10",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.7"]
+fast = ["isal>=1.5"]
+test = ["pytest>=7", "matplotlib>=3.7"]
+dev = ["pytest>=7", "ruff", "mypy", "matplotlib>=3.7"]
+
+[project.urls]
+Homepage = "https://github.com/icbi-lab/meRanTK2"
+Repository = "https://github.com/icbi-lab/meRanTK2"
+Documentation = "https://github.com/icbi-lab/meRanTK2/blob/main/docs/USAGE.md"
+"Predecessor (Perl, meRanTK 1.x)" = "https://github.com/icbi-lab/meRanTK"
+
+[project.scripts]
+merantk = "merantk.cli.main:main"
+# legacy entry points, accept the original (Perl) command line options
+meRanT = "merantk.cli.legacy:meRanT"
+meRanGs = "merantk.cli.legacy:meRanGs"
+meRanGh = "merantk.cli.legacy:meRanGh"
+meRanCall = "merantk.cli.legacy:meRanCall"
+meRanCompare = "merantk.cli.legacy:meRanCompare"
+meRanAnnotate = "merantk.cli.legacy:meRanAnnotate"
+
+[tool.hatch.version]
+path = "src/merantk/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/merantk"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "golden: regression tests against outputs of the original Perl implementation (needs golden/ data)",
+    "aligner: tests that need bowtie2/hisat2/STAR on PATH",
+]
+addopts = "-m 'not golden'"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["E741", "SIM115", "SIM108", "SIM105", "SIM102", "SIM401", "UP031"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true

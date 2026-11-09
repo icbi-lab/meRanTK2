@@ -1,0 +1,28 @@
+test:
+  image: condaforge/miniforge3:24.9.2-0
+  before_script: []
+  script:
+    - mamba env create -y -f environment.yml
+    - source /opt/conda/etc/profile.d/conda.sh
+    - conda activate merantk-py
+    - pip install ruff
+    - pip install --no-deps -e .
+    - ruff check src tests
+    - python -m pytest -q
+    # end-to-end: the legacy command lines of meRanTK 1.x's util/runTests.sh, run through this
+    # implementation. testdata/ lives in the meRanTK 1.x repo; pull only what these commands need.
+    - git clone --depth 1 --no-checkout --filter=blob:none git@gitlab.i-med.ac.at:riederd/meRanTK.git ../meRanTK1
+    - git -C ../meRanTK1 sparse-checkout set testdata/mm10 testdata/refSeq testdata/fastq
+    - git -C ../meRanTK1 checkout
+    - TD=../meRanTK1/testdata
+    - mkdir -p testdata/results
+    - meRanT mkbsidx -t 2 -fa $TD/refSeq/mm10.refSeqRNA-noPRED.500.fa -id testdata/mm10_meRanTIDX/
+    - meRanT align -t 2 -f $TD/fastq/clean_KHOD_400k_test.fastq -i2g $TD/refSeq/mm10.refSeqRNA-noPRED.500.t2g.map -o testdata/results -S meRanT_test -x testdata/mm10_meRanTIDX/mm10.refSeqRNA-noPRED.500_C2T
+    - meRanCall -p 2 -s testdata/results/meRanT_test_sorted.bam -f $TD/refSeq/mm10.refSeqRNA-noPRED.500.fa -tref -o testdata/results/meRanT_meRanCall_m5Ct.txt -md 5 -cr 0.99 -mBQ 30 -sc 5
+    - meRanGh mkbsidx -t 2 -fa $TD/mm10/chr19.fa -id testdata/mm10_meRanGhIDX
+    - meRanGh align -t 2 -f $TD/fastq/r1.fastq -r $TD/fastq/r2.fastq -id testdata/mm10_meRanGhIDX -bg -o testdata/results -S meRanGh_test_pe -mbp -dt -MM -un
+    - meRanCall -p 2 -s testdata/results/meRanGh_test_pe_sorted.bam -f $TD/mm10/chr19.fa -gref -o testdata/results/meRanGh_pe_meRanCall_m5Cs.txt -gtf $TD/mm10/gencode_mm10_chr19.gtf -C_cutoff 5 -mcov 5 -mc 1 -mr 0.1 -ei 0.1 -fdr 0.05 -np -gcr -rl 150 -md 5 -cr 0.99 -mBQ 30 -bed63 -sc 5
+    - meRanAnnotate -t testdata/results/meRanGh_pe_meRanCall_m5Cs.txt -g $TD/mm10/gencode_mm10_chr19.gtf -gtf -o testdata/results/annot.txt
+  artifacts:
+    paths:
+      - testdata/results/

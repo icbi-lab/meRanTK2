@@ -1,0 +1,22 @@
+# conda environment for meRanTK 2 (Python)
+#   conda env create -f environment.yml && conda activate merantk-py && pip install .
+name: merantk-py
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - pip
+  - pysam>=0.22
+  - numpy>=1.24
+  - numba>=0.58
+  - scipy>=1.10
+  - matplotlib-base>=3.7
+  - python-isal
+  - samtools>=1.17
+  - bowtie2>=2.4.5
+  - hisat2>=2.2.1
+  - star>=2.7.10a
+  - viennarna
+  - pytest
+  - procps-ng

@@ -1,0 +1,8 @@
+# name<TAB>regular expression, applied to the upper-case sequence context of a site (on the strand of the
+# RNA) in which the site base is replaced by '@'. A site gets the first class that matches, else 'other'.
+# Edit or extend this list (or give another file with --motifs).
+#
+# CUCCA: motif of NSUN6 on mRNA (Nature Communications 2025, doi 10.1038/s41467-025-60873-4); the class
+# is assigned when the site is any of the Cs of a CUCCA (the position of the methylated C within the
+# motif is not distinguished here).
+CUCCA-overlap	@TCCA|CT@CA|CTC@A
