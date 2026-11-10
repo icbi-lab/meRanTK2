@@ -25,6 +25,15 @@ Highlights over 1.3.1:
   along the mRNA, and a sequence logo of the m5C site context.
 - **Robustness**: a worker-pool replacement that detects a killed (e.g. out-of-memory) aligner or
   calling worker instead of hanging.
+- **`--gene-conv-rate` without a GTF**: meRanT (transcriptome/bowtie2) alignments carry their gene
+  as the `ZG` BAM tag, so `merantk call`/`merantk call --counts-only` can now estimate a per-gene
+  conversion-rate background from it directly, without a genome-coordinate GTF lookup. Previously
+  `--gene-conv-rate` required `--gtf` and so always fell back to the flat global background for
+  meRanT, which was far more conservative than the per-gene background the genome aligners got.
+- **Gene symbols for transcript-coordinate sites**: `merantk compare`/`merantk joint --gtf` now
+  resolve the gene symbol, biotype and region (5'UTR/CDS/3'UTR/ncRNA_exon, or `antisense`) of a
+  site given as a transcript position (meRanT), the same as for genome-coordinate sites; previously
+  these sites had no gene annotation at all (`compare`) or only the Ensembl gene id (`joint`).
 
 Not carried over from 1.x: the `extutil/` bundled aligner binaries (use the ones on `PATH`, see
 `environment.yml`); `merantk.yml`.

@@ -42,6 +42,21 @@ def test_regions_and_metagene(tmp_path):
     assert m.classify("chr2", 5, "+")[3] == "intergenic"
 
 
+def test_transcript_coordinates(tmp_path):
+    """Sites in transcript coordinates (meRanT): the contig is the transcript id, positions run 5' to 3'."""
+    g = tmp_path / "g.gtf"
+    g.write_text(GTF)
+    m = read_gene_model(str(g))
+    assert m.classify("tA", 50, "+")[:4] == ("A", "GA", "protein_coding", "5'UTR")
+    assert m.classify("tA", 101, "+")[3] == "CDS"
+    assert m.classify("tA", 600, "+")[3] == "3'UTR"
+    assert m.classify("tB", 10, "+")[:4] == ("B", "GB", "lncRNA", "ncRNA_exon")
+    assert m.classify("tC", 10, "+")[3] == "5'UTR"  # minus strand gene: transcript coordinates are 5' to 3'
+    assert m.classify("tC", 280, "+")[3] == "3'UTR"
+    assert m.classify("tA", 50, "-")[2:4] == ("protein_coding", "antisense")
+    assert m.classify("tX", 50, "+")[3] == "intergenic"
+
+
 def test_motif_classes():
     motifs = read_motifs()
     assert motif_class("aaCtccaa", motifs) == "CUCCA-overlap"  # site = first C of CTCCA

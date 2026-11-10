@@ -96,6 +96,10 @@ class Transcript:
         t = self.tpos(pos)
         if t is None:
             return "intron", None
+        return self.classify_t(t)
+
+    def classify_t(self, t: int) -> tuple[str, float | None]:
+        """Region of a position along the transcript (0-based, 5' to 3')."""
         if self.t_cds is None:
             return "ncRNA_exon", None
         a, b = self.t_cds
@@ -110,9 +114,21 @@ class Transcript:
 class GeneModel:
     index: dict[str, FeatureIndex]  # contig -> genes
     genes: dict[str, dict]  # gene_id -> name, type, transcripts
+    tx: dict[str, tuple[str, Transcript]] = field(default_factory=dict)  # transcript_id -> gene_id, transcript
 
     def classify(self, contig: str, pos: int, strand: str) -> tuple[str, str, str, str, float | None]:
+        """gene id, name, type, region and metagene coordinate of a site. ``contig`` is a chromosome of the
+        annotation, or a transcript id (sites in transcript coordinates, meRanT): the transcript and its gene."""
         fi = self.index.get(contig)
+        if fi is None and contig in self.tx:
+            gid, tr = self.tx[contig]
+            g = self.genes[gid]
+            if strand == "-":  # antisense to the transcript
+                return gid, g["name"], g["type"], "antisense", None
+            if not 1 <= pos <= tr.length:
+                return gid, g["name"], g["type"], "-", None
+            reg, meta = tr.classify_t(pos - 1)
+            return gid, g["name"], g["type"], reg, meta
         best = None
         if fi is not None:
             for i in fi.overlaps(pos, pos, strand):
@@ -180,7 +196,7 @@ def read_gene_model(path: str, prefix: str = "") -> GeneModel:
         fi = FeatureIndex()
         fi.build(lst)
         index[c] = fi
-    return GeneModel(index, genes)
+    return GeneModel(index, genes, {tid: (tx_gene[tid], tr) for tid, tr in txs.items()})
 
 
 def read_motifs(path: str | None = None) -> list[tuple[str, re.Pattern]]:

@@ -142,3 +142,8 @@ def test_gene_symbols(tmp_path):
                ["ENSG1.2", "-", "-"], np.zeros((3, 1), int), np.zeros((3, 1), int), np.zeros((3, 1)))
     gene_symbols(c, JointConfig(design="", gtf=str(g)))
     assert c.gene == ["Septin1", "-", "-"]
+    # transcript coordinates (meRanT): the gene id of the ZG tag becomes the symbol of the transcript's gene
+    c = Counts(["s"], ["A"], [("t1", 10, "+"), ("t9", 10, "+")], ["C"] * 2, ["ENSG1.2", "ENSG9"],
+               np.zeros((2, 1), int), np.zeros((2, 1), int), np.zeros((2, 1)))
+    gene_symbols(c, JointConfig(design="", gtf=str(g)))
+    assert c.gene == ["Septin1", "ENSG9"]
