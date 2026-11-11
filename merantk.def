@@ -5,6 +5,7 @@ From: condaforge/miniforge3:24.9.2-0
     environment.yml /opt/merantk/environment.yml
     src /opt/merantk/src
     pyproject.toml /opt/merantk/pyproject.toml
+    README.md /opt/merantk/README.md
 
 %post
     mamba env create -y -f /opt/merantk/environment.yml
