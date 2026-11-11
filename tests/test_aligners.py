@@ -10,7 +10,7 @@ import pytest
 
 from merantk.align.genome import GenomeConfig, mkbsidx_hisat2
 from merantk.align.genome import align as galign
-from merantk.align.transcriptome import TConfig, mkbsidx
+from merantk.align.transcriptome import TConfig, bowtie2_command, mkbsidx
 from merantk.align.transcriptome import align as talign
 from merantk.core.seq import revcomp
 
@@ -156,6 +156,23 @@ def test_transcriptome_pe_overlap(tmp_path, ref):
             # overlap (40 bases) removed: the mates now abut
             assert a.reference_end == c.reference_start
             assert a.get_tag("NM") == 0 and c.get_tag("NM") == 0
+
+
+def test_bowtie2_command_mode():
+    """bowtie2 mode flag and its --min-score fallback (local is the default, see MIGRATION.md)."""
+    base = TConfig(index="idx", threads=4)
+    assert base.mode == "local"
+    cmd = bowtie2_command(base, ["r.fastq"])
+    assert "--local" in cmd and "--end-to-end" not in cmd
+    assert cmd[cmd.index("--min-score") + 1] == "G,20,8"
+
+    cmd = bowtie2_command(TConfig(index="idx", threads=4, mode="end-to-end"), ["r.fastq"])
+    assert "--end-to-end" in cmd and "--local" not in cmd
+    assert cmd[cmd.index("--min-score") + 1] == "L,-0.4,-0.4"
+
+    # an explicit --min-score overrides the per-mode default in either mode
+    cmd = bowtie2_command(TConfig(index="idx", threads=4, min_score="C,10,0"), ["r.fastq"])
+    assert cmd[cmd.index("--min-score") + 1] == "C,10,0"
 
 
 @pytest.mark.skipif(shutil.which("hisat2") is None, reason="hisat2 not installed")
