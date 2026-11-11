@@ -28,7 +28,9 @@ ALIGN_OPTS = ALIGN_COMMON + [
     Opt("id2gene", ["--id2gene"], ["id2gene", "i2g"], "Transcript to gene map (id<TAB>gene<TAB>length).",
         default="", group=G_BT),
     Opt("bowtie2", ["--bowtie2"], ["bowtie2cmd", "bwt2"], "bowtie2 executable.", default="bowtie2", group=G_BT),
-    Opt("mode", ["--mode"], ["bowtie2mode", "m"], "Alignment mode.", default="end-to-end",
+    Opt("mode", ["--mode"], ["bowtie2mode", "m"], "Alignment mode. end-to-end cannot soft-clip, so on reads of "
+        "~100bp+ a read end mismatch (sequencing error, SNP, untrimmed adapter) rejects the whole read: local "
+        "is the better default for current read lengths.", default="local",
         choices=["end-to-end", "local"], group=G_BT),
     Opt("N", ["-N"], ["bowtie2N", "N"], "bowtie2 -N", type=int, default=0, group=G_BT),
     Opt("L", ["-L"], ["bowtie2L", "L"], "bowtie2 -L", type=int, default=20, group=G_BT),

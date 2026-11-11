@@ -244,7 +244,7 @@ These options are specific to meRanT:
 |---|---|---|---|
 | `-x, --index` | `-x` | `$BS_BWT2IDX` | Bowtie2 BS index name. |
 | `--id2gene` | `-i2g` | required | Transcript to gene map: `transcriptID<TAB>gene<TAB>transcript length`. |
-| `--mode` | `-m` | `end-to-end` | Bowtie2 mode, `end-to-end` or `local`. |
+| `--mode` | `-m` | `local` | Bowtie2 mode, `end-to-end` or `local`. `end-to-end` cannot soft-clip, so on reads of ~100bp+ a single read-end mismatch (sequencing error, SNP, untrimmed adapter) rejects the whole read; use it only for short reads. |
 | `-N`, `-L`, `-D`, `-R` | same | 0, 20, 30, 2 | Bowtie2 seed options. |
 | `-I`, `-X` | same | 0, 1000 | Minimum/maximum insert size (paired-end). |
 | `--min-score` | `--min-score` | `L,-0.4,-0.4` (end-to-end), `G,20,8` (local) | Bowtie2 score function. |

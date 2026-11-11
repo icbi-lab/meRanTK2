@@ -250,19 +250,25 @@ being reverse complemented into dovetailing pairs. 84% of the Perl FDR 0.01 site
 1. **Unmapped reads.**
    * Unmapped reads are counted in the statistics even without `-un`.
    * The `_unmapped.fastq` files contain all unmapped reads. meRanT lost about 7% of them.
-2. **meRanT ambiguity resolution.**
+2. **meRanT `--mode` default: `local`, was `end-to-end`.** `end-to-end` cannot soft-clip, so on
+   reads of ~100bp+ a single mismatch near a read end (sequencing error, SNP, untrimmed adapter)
+   rejects the whole read rather than just that end. On real 150bp paired-end data this rejected
+   38% of read pairs outright; with `local` it dropped to 2.6%, and `merantk compare`/`merantk
+   joint` significant-site counts rose to the same range as the genome aligners (meRanGs/meRanGh)
+   on the same data. Use `--mode end-to-end` to match 1.x exactly, e.g. for short reads.
+3. **meRanT ambiguity resolution.**
    * Ambiguities recorded before a strictly better alignment was found are discarded.
    * A multi-gene (MG) ambiguity is no longer cleared when a longer transcript of the same gene
      becomes the best hit.
-3. **meRanT `-fmo`.** MD and NM are updated in the output records. Before, they were only
+4. **meRanT `-fmo`.** MD and NM are updated in the output records. Before, they were only
    updated in memory.
-4. **Mate overlap clipping (`-fmo`, all aligners)** is a clean re-implementation. CIGAR, POS, MD,
+5. **Mate overlap clipping (`-fmo`, all aligners)** is a clean re-implementation. CIGAR, POS, MD,
    NM (and SEQ/QUAL for `-hcmo`) are always consistent. The Perl code produced invalid MD strings
    and negative NM values for spliced or soft-clipped mates.
-5. **meRanGs single-end reverse reads (`-r` only).** The original sequence was restored without
+6. **meRanGs single-end reverse reads (`-r` only).** The original sequence was restored without
    reverse complementing reverse alignments. The orientation now always follows the SAM flag, as
    meRanGh already did.
-6. **meRanGh/meRanGs unique vs. multi mapper decision (one alignment on one genome, several on the
+7. **meRanGh/meRanGs unique vs. multi mapper decision (one alignment on one genome, several on the
    other).**
    * The read is unique only if its single alignment scores strictly better than all
      alternatives.
@@ -270,8 +276,8 @@ being reverse complemented into dovetailing pairs. 84% of the Perl FDR 0.01 site
      as multi mappers.
    * The Perl code depended on the order of the alternatives, and an indexing bug could drop or
      misnumber records.
-7. **Discordant alignment statistics** no longer count unmapped pairs.
-8. **Read names.**
+8. **Discordant alignment statistics** no longer count unmapped pairs.
+9. **Read names.**
    * Single-end output of meRanGh/meRanGs no longer carries a `/1` suffix.
    * The aligners still receive the same names as before (`name/1`, `name/2`), because HISAT2
      and Bowtie2 seed their random number generators with the read name.

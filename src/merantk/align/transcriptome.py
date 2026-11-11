@@ -60,7 +60,7 @@ class TConfig(AlignConfig):
     bowtie2_build: str = "bowtie2-build"
     index: str = ""
     id2gene: str = ""
-    mode: str = "end-to-end"
+    mode: str = "local"
     N: int = 0
     L: int = 20
     D: int = 30
