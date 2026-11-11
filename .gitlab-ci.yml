@@ -11,7 +11,9 @@ test:
     - python -m pytest -q
     # end-to-end: the legacy command lines of meRanTK 1.x's util/runTests.sh, run through this
     # implementation. testdata/ lives in the meRanTK 1.x repo; pull only what these commands need.
-    - git clone --depth 1 --no-checkout --filter=blob:none git@gitlab.i-med.ac.at:riederd/meRanTK.git ../meRanTK1
+    # HTTPS + CI_JOB_TOKEN: the runner's image has no ssh client/keys, and this works for any
+    # project the job token can reach without extra setup (both repos are under this account).
+    - git clone --depth 1 --no-checkout --filter=blob:none "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.i-med.ac.at/riederd/meRanTK.git" ../meRanTK1
     - git -C ../meRanTK1 sparse-checkout set testdata/mm10 testdata/refSeq testdata/fastq
     - git -C ../meRanTK1 checkout
     - TD=../meRanTK1/testdata
