@@ -331,6 +331,11 @@ being reverse complemented into dovetailing pairs. 84% of the Perl FDR 0.01 site
     counts a sample at a list of sites (section 8.6 of USAGE.md); with `--gene-conv-rate` the
     conversion rate of every gene is written to `<result>_gene_cr.tsv`.
 
+18. **`merantk t id2gene` (new).** Writes meRanT's transcript -> gene map from a GTF alone, with no
+    transcript FASTA involved: the gene and the spliced transcript length both come from the GTF's
+    exon structure. meRanTK 1.x had no equivalent; the map had to be built by hand or with
+    `merantk util refseq2gene` (RefSeq FASTA headers only).
+
 ### meRanCompare
 
 1. **p-value columns.** The methylation state and methylation rate p-values are read from the

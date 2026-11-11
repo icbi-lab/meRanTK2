@@ -127,6 +127,25 @@ def read_gene_map(path: str) -> dict[str, tuple[str, int]]:
     return m
 
 
+def write_id2gene(gtf: str, out: str, prefix: str = "", gene_attribute: str = "gene_id") -> tuple[int, int]:
+    """Write the transcript -> gene map (id<TAB>gene<TAB>length) ``align()`` needs, from the GTF alone:
+    no transcript FASTA is read, since both the gene and the spliced transcript length (used to break
+    ties between several transcripts of one gene, see ``_gene``) come from the GTF's exon structure.
+    Returns (transcripts written, genes seen). ``gene_attribute``: the GTF attribute used as the gene
+    column, e.g. ``gene_id`` (default, a stable id) or ``gene_name`` (a display symbol)."""
+    from ..annotate.classify import read_gene_model
+
+    model = read_gene_model(gtf, prefix, name_attr=gene_attribute)
+    n = 0
+    with open(out, "w") as fh:
+        for g in model.genes.values():
+            for tr in g["transcripts"]:
+                if tr.length:
+                    fh.write(f"{tr.tid}\t{g['name']}\t{tr.length}\n")
+                    n += 1
+    return n, len(model.genes)
+
+
 def bowtie2_version(cmd: str) -> str:
     r = subprocess.run([cmd, "--version"], capture_output=True, text=True)
     m = re.search(r"version\s+(\S+)", r.stdout)

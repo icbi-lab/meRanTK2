@@ -235,7 +235,25 @@ Converts the transcript sequences C→T and builds a Bowtie2 index.
 The index name, `<index-dir>/<common prefix of the FASTA names>_C2T`, is printed at the end. Use it
 with `-x`.
 
-### 5.2 `merantk t align`
+### 5.2 `merantk t id2gene`
+
+Writes the transcript -> gene map `align` needs (below), from a GTF alone: no transcript FASTA is
+read, since both the gene and the transcript length (used to break ties between several transcripts
+of one gene) come from the GTF's own exon structure. Use this when the transcript FASTA was derived
+from a genome + GTF (e.g. with `gffread`); for a RefSeq RNA FASTA named `<accession>_<gene>...`,
+`merantk util refseq2gene` works directly from the FASTA headers instead (section 5.1's example).
+
+| option | legacy | default | description |
+|---|---|---|---|
+| `--gtf` | | required | GTF annotation (the one the transcript FASTA was derived from). |
+| `-o, --out` | | required | Output path for the map. |
+| `--gene-attribute` | | `gene_id` | GTF attribute used as the gene column, e.g. `gene_name` for symbols. |
+
+```
+merantk t id2gene --gtf annotation.gtf --out t2g.map
+```
+
+### 5.3 `merantk t align`
 
 Input and output options are shared by all aligners and described in [section 6.3](#63-options-shared-by-all-aligners).
 These options are specific to meRanT:
@@ -243,7 +261,7 @@ These options are specific to meRanT:
 | option | legacy | default | description |
 |---|---|---|---|
 | `-x, --index` | `-x` | `$BS_BWT2IDX` | Bowtie2 BS index name. |
-| `--id2gene` | `-i2g` | required | Transcript to gene map: `transcriptID<TAB>gene<TAB>transcript length`. |
+| `--id2gene` | `-i2g` | required | Transcript to gene map: `transcriptID<TAB>gene<TAB>transcript length` (section 5.2 or `merantk util refseq2gene` builds this). |
 | `--mode` | `-m` | `local` | Bowtie2 mode, `end-to-end` or `local`. `end-to-end` cannot soft-clip, so on reads of ~100bp+ a single read-end mismatch (sequencing error, SNP, untrimmed adapter) rejects the whole read; use it only for short reads. |
 | `-N`, `-L`, `-D`, `-R` | same | 0, 20, 30, 2 | Bowtie2 seed options. |
 | `-I`, `-X` | same | 0, 1000 | Minimum/maximum insert size (paired-end). |

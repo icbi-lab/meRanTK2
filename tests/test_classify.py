@@ -42,6 +42,26 @@ def test_regions_and_metagene(tmp_path):
     assert m.classify("chr2", 5, "+")[3] == "intergenic"
 
 
+def test_id2gene_from_gtf_alone(tmp_path):
+    """merantk t id2gene: the transcript -> gene map, with no transcript FASTA involved at all -- the
+    gene and the spliced transcript length both come from the GTF's own exon structure."""
+    from merantk.align.transcriptome import write_id2gene
+
+    g = tmp_path / "g.gtf"
+    g.write_text(GTF)
+    out = tmp_path / "id2gene.txt"
+    n, genes = write_id2gene(str(g), str(out))  # default gene_attribute="gene_id"
+    assert (n, genes) == (3, 3)
+    rows = {r[0]: (r[1], int(r[2])) for r in (ln.split("\t") for ln in out.read_text().splitlines())}
+    assert rows == {"tA": ("A", 701), "tB": ("B", 501), "tC": ("C", 300)}
+
+    # --gene-attribute gene_name: the gene column is the symbol instead of the stable id
+    out2 = tmp_path / "id2gene_symbols.txt"
+    write_id2gene(str(g), str(out2), gene_attribute="gene_name")
+    rows2 = {r[0]: r[1] for r in (ln.split("\t") for ln in out2.read_text().splitlines())}
+    assert rows2 == {"tA": "GA", "tB": "GB", "tC": "GC"}
+
+
 def test_transcript_coordinates(tmp_path):
     """Sites in transcript coordinates (meRanT): the contig is the transcript id, positions run 5' to 3'."""
     g = tmp_path / "g.gtf"

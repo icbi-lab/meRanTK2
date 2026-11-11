@@ -7,7 +7,7 @@ import os
 
 from ..cli.options import Opt
 from .cli_common import ALIGN_COMMON, add_runmodes, command_line, config_kwargs
-from .transcriptome import TConfig, align, mkbsidx
+from .transcriptome import TConfig, align, mkbsidx, write_id2gene
 
 DESCRIPTION = "Align RNA-BSseq reads to a transcriptome (Bowtie2)."
 
@@ -52,6 +52,14 @@ ALIGN_OPTS = ALIGN_COMMON + [
         default=0.05, group=G_BT),
 ]
 
+ID2GENE_OPTS = [
+    Opt("gtf", ["--gtf"], [], "GTF annotation (the one the transcript FASTA was derived from).",
+        required=True),
+    Opt("out", ["-o", "--out"], [], "Output path for the map (id<TAB>gene<TAB>length).", required=True),
+    Opt("gene_attribute", ["--gene-attribute"], [], "GTF attribute used as the gene column.",
+        default="gene_id"),
+]
+
 
 def run_idx(args: argparse.Namespace) -> int:
     mkbsidx(args.fasta, args.idx_dir, args.threads, args.bowtie2_build)
@@ -65,5 +73,13 @@ def run_align(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_id2gene(args: argparse.Namespace) -> int:
+    n, genes = write_id2gene(args.gtf, args.out, gene_attribute=args.gene_attribute)
+    print(f"{n} transcripts, {genes} genes -> {args.out}")
+    return 0
+
+
 def configure(parser: argparse.ArgumentParser, legacy: bool = False) -> None:
-    add_runmodes(parser, legacy, IDX_OPTS, ALIGN_OPTS, run_idx, run_align)
+    add_runmodes(parser, legacy, IDX_OPTS, ALIGN_OPTS, run_idx, run_align,
+                 extra_modes=[("id2gene", "Write the transcript -> gene map from a GTF (no transcript "
+                                          "FASTA needed).", ID2GENE_OPTS, run_id2gene)])

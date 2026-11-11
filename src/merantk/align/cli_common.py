@@ -90,7 +90,10 @@ def config_kwargs(args: argparse.Namespace, opts: list[Opt], cls: Any) -> dict:
 
 
 def add_runmodes(parser: argparse.ArgumentParser, legacy: bool, idx_opts: list[Opt], align_opts: list[Opt],
-                 run_idx, run_align, extra=None) -> None:
+                 run_idx, run_align, extra=None, extra_modes: list[tuple[str, str, list[Opt], Any]] | None = None
+                 ) -> None:
+    """``extra_modes``: additional (name, help, opts, run_fn) runmodes beyond mkbsidx/align, e.g.
+    meRanT's ``id2gene``."""
     sub = parser.add_subparsers(dest="runmode", required=True, metavar="RUNMODE")
     p1 = sub.add_parser("mkbsidx", help="Build the bisulfite index.", formatter_class=_HelpFormatter,
                         allow_abbrev=False)
@@ -102,6 +105,10 @@ def add_runmodes(parser: argparse.ArgumentParser, legacy: bool, idx_opts: list[O
     if extra:
         extra(p2, legacy)
     p2.set_defaults(_run=run_align)
+    for name, help_, opts, run_fn in extra_modes or []:
+        p = sub.add_parser(name, help=help_, formatter_class=_HelpFormatter, allow_abbrev=False)
+        add_options(p, opts + COMMON, legacy=legacy)
+        p.set_defaults(_run=run_fn)
 
 
 def command_line() -> str:

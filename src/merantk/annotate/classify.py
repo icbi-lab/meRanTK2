@@ -147,7 +147,10 @@ class GeneModel:
         return best[1], best[2], best[3], best[4], best[5]
 
 
-def read_gene_model(path: str, prefix: str = "") -> GeneModel:
+def read_gene_model(path: str, prefix: str = "", name_attr: str = "gene_name") -> GeneModel:
+    """``name_attr``: the GTF attribute used as each gene's ``name`` (falls back to its ``gene_id``
+    if absent). The default, ``gene_name``, is the display symbol; ``merantk t id2gene`` passes
+    ``gene_id`` instead, so the transcript -> gene map it writes is keyed by the stable id."""
     genes: dict[str, dict] = {}
     spans: dict[str, list] = {}
     txs: dict[str, Transcript] = {}
@@ -164,7 +167,7 @@ def read_gene_model(path: str, prefix: str = "") -> GeneModel:
             if not gid:
                 continue
             if f[2] == "gene":
-                genes.setdefault(gid, {"name": a.get("gene_name", gid), "type": a.get("gene_type") or
+                genes.setdefault(gid, {"name": a.get(name_attr, gid), "type": a.get("gene_type") or
                                        a.get("gene_biotype") or "-", "transcripts": []})
                 spans.setdefault(prefix + f[0], []).append((int(f[3]), int(f[4]), f[6], gid))
                 continue
@@ -179,7 +182,7 @@ def read_gene_model(path: str, prefix: str = "") -> GeneModel:
             elif f[2] == "CDS":
                 tr.cds.append((int(f[3]), int(f[4])))
             if gid not in genes:  # GTF without gene lines: the span comes from the exons
-                genes[gid] = {"name": a.get("gene_name", gid), "type": a.get("gene_type") or
+                genes[gid] = {"name": a.get(name_attr, gid), "type": a.get("gene_type") or
                               a.get("gene_biotype") or "-", "transcripts": [], "_span": [f[0], f[6], 10**12, 0]}
             elif "_span" in genes[gid]:
                 sp = genes[gid]["_span"]
