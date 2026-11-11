@@ -243,6 +243,11 @@ of one gene) come from the GTF's own exon structure. Use this when the transcrip
 from a genome + GTF (e.g. with `gffread`); for a RefSeq RNA FASTA named `<accession>_<gene>...`,
 `merantk util refseq2gene` works directly from the FASTA headers instead (section 5.1's example).
 
+The transcript FASTA and this GTF must be the same annotation release (e.g. both GENCODE vM27, or
+both RefSeq) — their transcript IDs must match exactly, including version suffixes. Mixing sources
+(e.g. a RefSeq transcript FASTA with a GENCODE/Ensembl GTF) will leave almost every transcript
+without a gene, since nothing in the map will match the FASTA's sequence names.
+
 | option | legacy | default | description |
 |---|---|---|---|
 | `--gtf` | | required | GTF annotation (the one the transcript FASTA was derived from). |
