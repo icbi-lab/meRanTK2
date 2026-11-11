@@ -10,13 +10,9 @@ test:
     - ruff check src tests
     - python -m pytest -q
     # end-to-end: the legacy command lines of meRanTK 1.x's util/runTests.sh, run through this
-    # implementation. testdata/ lives in the meRanTK 1.x repo; pull only what these commands need.
-    # HTTPS + CI_JOB_TOKEN: the runner's image has no ssh client/keys, and this works for any
-    # project the job token can reach without extra setup (both repos are under this account).
-    - git clone --depth 1 --no-checkout --filter=blob:none "https://gitlab-ci-token:${CI_JOB_TOKEN}@gitlab.i-med.ac.at/riederd/meRanTK.git" ../meRanTK1
-    - git -C ../meRanTK1 sparse-checkout set testdata/mm10 testdata/refSeq testdata/fastq
-    - git -C ../meRanTK1 checkout
-    - TD=../meRanTK1/testdata
+    # implementation, on the small test fixture carried over from meRanTK 1.x's testdata/ (mm10
+    # chr19, a 500-transcript RefSeq subset, two small FASTQ sets).
+    - TD=testdata
     - mkdir -p testdata/results
     - meRanT mkbsidx -t 2 -fa $TD/refSeq/mm10.refSeqRNA-noPRED.500.fa -id testdata/mm10_meRanTIDX/
     - meRanT align -t 2 -f $TD/fastq/clean_KHOD_400k_test.fastq -i2g $TD/refSeq/mm10.refSeqRNA-noPRED.500.t2g.map -o testdata/results -S meRanT_test -x testdata/mm10_meRanTIDX/mm10.refSeqRNA-noPRED.500_C2T
