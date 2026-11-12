@@ -26,7 +26,7 @@ DIST_HEADER = ["5' end", "3' ends", "5' to 3'", "3' to 5'", "center to 5'", "cen
 
 @dataclass
 class AnnotateConfig:
-    gff: str
+    gff: str = ""
     tab: str | None = None
     bed: str | None = None
     gtf: bool = False
@@ -42,7 +42,14 @@ class AnnotateConfig:
     snp_vcf: str = ""
     known_sites: str = ""
     summary: str = ""
-    structure: int = 0  # +- bases around the site folded with ViennaRNA (needs genome)
+    structure: int = 0  # local folding window W (ViennaRNA, structure.py); 0: off
+    struct_span: int = 100
+    struct_temp: float = 60.0
+    struct_salt: float = 0.0  # 0: ViennaRNA default
+    struct_max_unpaired: float = 0.2
+    struct_background: int = 0  # control Cs per site (expected flag rate)
+    struct_bg_window: int = 1000
+    parallel: int = 1
     genome: str = ""
     no_plots: bool = False
     logo_flank: int = 5  # +- bases of the sequence logo
@@ -144,6 +151,13 @@ def calc_dist(q: tuple[int, int], m: tuple[int, int], strand: str, relative: boo
 
 
 def run_annotate(cfg: AnnotateConfig) -> int:
+    if cfg.structure and not cfg.classify:
+        if not cfg.tab or cfg.gff:
+            raise ValueError("--structure annotates a table (--tab) alone, without --gff, or together with "
+                             "--classify")
+        from .structure import annotate_structure
+
+        return annotate_structure(cfg)["sites"]
     if not cfg.gff or bool(cfg.tab) == bool(cfg.bed):
         raise ValueError("Specify a GFF3/GTF file and either a meRanCall/meRanCompare (--tab) or a BED (--bed) file")
     supported = SUPPORTED_GTF if cfg.gtf else SUPPORTED_GFF

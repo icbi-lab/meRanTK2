@@ -40,6 +40,7 @@ This guide covers meRanTK 2, the Python implementation. If you know meRanTK 1.x 
 | `merantk annotate` | `meRanAnnotate` | Annotate sites or BED regions with GFF3/GTF features. |
 | `merantk util size-factors` | `estimateSizeFactors.pl` | Library size factors for meRanCompare. |
 | `merantk util refseq2gene` | `mkRefSeq2GeneMap.pl` | Transcript to gene map for meRanT. |
+| `merantk util struct-calibrate` | (new) | Calibrate the structure flag with a knockout (section 11). |
 
 ### How bisulfite alignment works
 
@@ -1018,7 +1019,7 @@ columns instead of the feature list of the plain annotation:
 | `motif` | Motif class of the sequence context (`seqContext` column of the call, `--seq-context`; see below), else `other`. |
 | `known_site` | With `--known-sites BED`: 1 if the site is in a known site of the BED (strand aware if it has strands). |
 | `snp` | With `--snp-vcf`: 1 if an SNV of the (indexed) VCF/BCF is at the site. A SNV can create or destroy a C. |
-| `struct_paired`, `struct_pair_prob` | With `--structure W --genome FASTA` ([ViennaRNA](https://www.tbi.univie.ac.at/RNA/), optional dependency): the genome sequence ±W bases on the strand of the RNA is folded; the site is paired in the minimum free energy structure (1/0), and its pairing probability in the ensemble. Cs in stems resist conversion and can look methylated; the genomic window ignores splicing. |
+| `struct_unpaired`, `struct_flag` | With `--structure W --genome FASTA`: see [10.2](#102-secondary-structure---structure). |
 
 **Motif classes** are regular expressions in a tab separated file (`--motifs`; the default is
 `motifs.tsv` of the package): `name<TAB>regex`, applied to the upper case context, in which the site
@@ -1044,9 +1045,67 @@ density curve, density of the sites along the mRNA, sequence logo, region by bio
   that carry sites.
 
 ```bash
-merantk annotate -t calls_FDR_0.01.txt -g gencode.gtf --gtf --classify --structure 50 --genome genome.fa \
-   --known-sites known_m5C.bed --snp-vcf dbsnp.vcf.gz --summary calls -o calls_classified.txt
+merantk annotate -t calls_FDR_0.01.txt -g gencode.gtf --gtf --classify --structure 100 --genome genome.fa \
+   --known-sites known_m5C.bed --snp-vcf dbsnp.vcf.gz --summary calls -o calls_classified.txt -p 8
 ```
+
+### 10.2 Secondary structure: `--structure`
+
+Bisulfite deaminates only single-stranded C. A C in a stem that persists under the conditions of the
+reaction (about 60 °C, high salt) can stay unconverted and look methylated. `--structure W --genome FASTA`
+([ViennaRNA](https://www.tbi.univie.ac.at/RNA/), optional dependency) folds ±W bases around every site,
+taken from the strand of the RNA, and appends two columns:
+
+| column | content |
+|---|---|
+| `struct_unpaired` | Probability that the site is unpaired, from the partition function of the window, which is centred on the site. Base pairs span at most `--struct-span` nt, capped at W. `.` if the contig is not in the FASTA. |
+| `struct_flag` | 1 if `struct_unpaired` < `--struct-max-unpaired` (default 0.2): the site is in a stable structure. |
+
+The other options are `--struct-temp` (folding temperature, default 60 °C) and `--struct-salt` (mol/l,
+default 0, which means the ViennaRNA default). `-p N` folds sites in N processes. The cost is about
+50 ms per site with one worker at W = 100.
+
+With `--classify --summary PREFIX` the sequence logo and the motif classes are also made **without the
+flagged sites**, so that the motif of the m5C sites can be seen without Cs that may be unconverted: the
+files `PREFIX_logo_unflagged.png` and `PREFIX_logo_unflagged_pfm.tsv`, the histograms `motif_unflagged` and
+`logo_unflagged_A/C/G/U` in `PREFIX_annot_hist.tsv`, and the number of remaining sites and the information
+content in `PREFIX_annot_stats.tsv`. Sites that could not be folded count as not flagged.
+
+The command works on a table alone, without an annotation file:
+`merantk annotate -t calls.txt --structure 100 --genome genome.fa -p 8 -o calls_struct.txt`. It also
+works together with `--classify`, and then `--summary` counts the flagged sites.
+
+Some things to keep in mind:
+
+* **Use it as a flag, not as a filter.** Real m5C sites sit in structured RNA, for example tRNA C48–C50
+  (NSUN2) and C38 (DNMT2). A site with `struct_flag` 1 is a *candidate* for incomplete conversion. It is
+  strong evidence only together with the empirical signs in the call: a high `localNC` (`--local-bg`),
+  clustered non-conversion (`--c-cluster`) and reads that fail `--read-nonconv-alpha`.
+* **The prediction comes from sequence alone.** Proteins, long-range contacts and modifications are not
+  modelled. The default of 60 °C reflects the bisulfite reaction. In the Nsun2 knockout test data,
+  however, 37 °C separated artefacts from real sites slightly better (see `struct-calibrate`). On random
+  sequence with 50 % GC, about a quarter of the positions are flagged at the defaults; the expected rate
+  for the sites themselves comes from `--struct-background`.
+* **The window is the reference sequence of the table.** A genome table ignores splicing. For sites in
+  transcript coordinates (meRanT), pass the transcriptome FASTA as `--genome`.
+* **Why a centred window and not RNAplfold.** RNAplfold averages over all windows that contain the site,
+  and so counts a site as unpaired in every window that cuts its stem. A tRNA acceptor stem, for
+  example, would never be flagged.
+
+**Is the flag rate meaningful? Background and calibration.** The share of flagged sites depends on the
+sequence context of the sites (m5C sites are often followed by Gs, which pair easily), on W, the
+temperature and the threshold. On its own it does not say how many sites are unconverted Cs.
+
+* **Expected rate, `--struct-background K`.** For every site, K control Cs are folded with the same
+  settings. They are on the same strand, within `--struct-bg-window` nt (default 1000), and have the same
+  two 3' bases if possible (else the same next base, else any C). They are never a site of the table,
+  and the choice is reproducible.
+  * `--summary` then reports the expected flag rate and the **enrichment** (flagged share of the sites
+    divided by that of the controls, with a 95 % confidence interval), overall and by biotype.
+  * The plot overlays the control distribution.
+  * An enrichment near 1 means the flag rate is explained by the context.
+  * The cost is K+1 folds per site.
+* **Calibration with a knockout, `merantk util struct-calibrate`.** See section 11.
 
 ---
 
@@ -1079,6 +1138,37 @@ For other transcriptomes (e.g. GENCODE, tRNA collections), write the map yoursel
 header).
 
 ---
+
+
+### `merantk util struct-calibrate`: is the structure flag useful for these data?
+
+`merantk util struct-calibrate` uses a `merantk joint` table of a methyltransferase knockout against the
+wild type (e.g. Nsun2) to check whether `struct_flag` separates real sites from artefacts. It splits the
+sites into two classes:
+
+* **dependent**: significantly lower in the knockout, and wild-type rate ≥ `--min-rate`. These are real
+  m5C sites.
+* **persistent**: methylated in the knockout (≥ `--min-rate`), not significant, and not of an excluded
+  motif class (`--exclude-motifs`, default `CUCCA-overlap`, NSUN6). This class is enriched for artefacts,
+  but it also holds real sites of other enzymes (e.g. tRNA and rRNA sites).
+
+Both classes (at most `--max-sites` each) are folded at every temperature of `--temps`. The output:
+
+* the **AUC** of paired-ness for persistent against dependent sites (0.5: no separation);
+* the flagged share of both classes per threshold;
+* the threshold of maximal Youden J, and the largest threshold that flags at most 5 % of the dependent
+  sites;
+* files `PREFIX_struct_calib.tsv`, `_struct_calib_thresholds.tsv` and `_struct_calib.png` (ROC curves,
+  flagged share vs threshold).
+
+```bash
+merantk util struct-calibrate -d joint/diff_KO_vs_WT.tsv --ko KO --genome genome.fa \
+   --temps 37,60,70 -p 16 -o calib
+```
+
+In the Nsun2 KO test data (mouse ESC and NEC, three comparisons), the AUC was 0.55–0.62, best at 37 °C.
+Persistent sites are more often paired than NSUN2 sites, but no threshold removes a useful share of them
+without flagging a large share of the real sites as well. Use `struct_flag` as a weak, supporting signal.
 
 ## 12. Performance and resources
 

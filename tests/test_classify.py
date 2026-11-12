@@ -127,33 +127,113 @@ def test_classify_table(tmp_path):
     assert sum(int(y) for h, _, y in hist if h == "region") == 5
 
 
+def _rc(s):
+    return s[::-1].translate(str.maketrans("ACGT", "TGCA"))
+
+
+def _structure_genome(tmp_path):
+    """chr1: a stable GC hairpin, a weak AU hairpin and a single-stranded C, in poly-A; chr2 = reverse complement."""
+    a = "A" * 70  # longer than the folding window: the elements do not pair with each other
+    stable = a + "GGGCGCGGAC" + "GAAA" + _rc("GGGCGCGGAC") + a
+    weak = a + "CATTG" + "AAAAA" + _rc("CATTG") + a
+    single = a + "C" + a
+    seq = stable + weak + single
+    fa = str(tmp_path / "g.fa")
+    from conftest import write_fasta
+
+    write_fasta(fa, {"chr1": seq, "chr2": _rc(seq)})
+    k = len(a)
+    sites = {"stable": k + 3 + 1, "weak": len(stable) + k + 1, "single": len(stable) + len(weak) + k + 1}
+    return fa, len(seq), sites
+
+
+def test_structure_unpaired(tmp_path, monkeypatch):
+    import pytest
+
+    pytest.importorskip("RNA")
+    from merantk.annotate.structure import StructParams, site_unpaired
+
+    fa, n, at = _structure_genome(tmp_path)
+    sites = [("chr1", at["stable"], "+"), ("chr1", at["weak"], "+"), ("chr1", at["single"], "+"),
+             ("chr2", n + 1 - at["stable"], "-"), ("chrX", 5, "+")]
+    hot = site_unpaired(sites, fa, StructParams(w=60, span=60, temp=60))
+    cold = site_unpaired(sites, fa, StructParams(w=60, span=60, temp=37))
+    assert hot[0] < 0.05 and cold[0] < 0.05  # a stable stem persists at the bisulfite temperature
+    assert cold[1] < 0.2 < hot[1]  # a weak stem melts
+    assert hot[2] > 0.9 and cold[2] > 0.9
+    assert hot[3] == pytest.approx(hot[0], abs=1e-9)  # minus strand = the RNA of the reverse complement
+    assert hot[4] is None  # contig not in the FASTA
+    # a stem spanning more than the window it is folded in is not split (RNAplfold would count it unpaired)
+    import merantk.annotate.structure as S
+
+    long = "A" * 120 + "GGCGCGC" + "AT" * 30 + "GCGCGCC" + "A" * 120
+    from conftest import write_fasta
+
+    write_fasta(str(tmp_path / "l.fa"), {"l": long})
+    assert site_unpaired([("l", 123, "+")], str(tmp_path / "l.fa"), StructParams(w=100, temp=60))[0] < 0.05
+    # workers (several batches) do not change the values
+    monkeypatch.setattr(S, "BATCH", 2)
+    assert site_unpaired(sites, fa, StructParams(w=60, span=60, temp=60), workers=2) == pytest.approx(hot)
+
+
+def test_structure_unindexed_fasta(tmp_path, monkeypatch):
+    import shutil
+
+    import pytest
+
+    pytest.importorskip("RNA")
+    import merantk.annotate.structure as S
+
+    fa, n, at = _structure_genome(tmp_path)
+    plain = str(tmp_path / "plain.fa")
+    shutil.copy(fa, plain)  # no .fai: it is written once, before the workers open the FASTA
+    monkeypatch.setattr(S, "BATCH", 1)
+    sites = [("chr1", at["stable"], "+"), ("chr1", at["single"], "+"), ("chr2", n + 1 - at["stable"], "-")]
+    vals = S.site_unpaired(sites, plain, S.StructParams(w=60, span=60, temp=60), workers=2)
+    assert os.path.exists(plain + ".fai") and None not in vals
+
+
 def test_structure_flag(tmp_path):
     import pytest
 
     pytest.importorskip("RNA")
-    from conftest import write_fasta
-
-    # a hairpin: stem GGGGCCCC... the site (G, plus strand) sits in the stem, the poly-A is unpaired
-    stem = "GGGCGCGGAC"
-    loop = "UUCG".replace("U", "T")
-    seq = "A" * 30 + stem + loop + "GTCCGCGCCC" + "A" * 30
-    fa = str(tmp_path / "g.fa")
-    write_fasta(fa, {"chr1": seq})
-    g = tmp_path / "g.gtf"
-    g.write_text('chr1\tt\tgene\t1\t%d\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "lncRNA";\n' % len(seq))
+    fa, n, at = _structure_genome(tmp_path)
     tab = tmp_path / "calls.txt"
-    tab.write_text(f"#SeqID\trefPos\trefStrand\nchr1\t{30 + 3 + 1}\t+\nchr1\t10\t+\n")
+    tab.write_text(f"#SeqID\trefPos\trefStrand\nchr1\t{at['stable']}\t+\nchr1\t{at['single']}\t+\n"
+                   f"chr2\t{n + 1 - at['weak']}\t-\n")
+    # alone: no annotation file
+    out = str(tmp_path / "s.txt")
+    assert run_annotate(AnnotateConfig(tab=str(tab), out=out, structure=60, genome=fa)) == 3
+    rows = [ln.rstrip("\n").split("\t") for ln in open(out)]
+    assert rows[0][-2:] == ["struct_unpaired", "struct_flag"]
+    assert [r[-1] for r in rows[1:]] == ["1", "0", "0"]
+    prefix = str(tmp_path / "alone")
+    res = run_annotate(AnnotateConfig(tab=str(tab), out=out, structure=60, genome=fa, summary=prefix))
+    stats = {r.split("\t")[1]: r.split("\t")[2] for r in open(prefix + "_annot_stats.tsv").read().splitlines()[1:]}
+    assert stats["sites folded"] == "3" and stats["in a stable structure (struct_flag)"] == "1"
+    assert os.path.getsize(prefix + "_annot_stats.png") > 0
+    with pytest.raises(ValueError, match="--genome"):
+        run_annotate(AnnotateConfig(tab=str(tab), out=out, structure=60))
+    # with --classify
+    g = tmp_path / "g.gtf"
+    g.write_text('chr1\tt\tgene\t1\t%d\t.\t+\t.\tgene_id "A"; gene_name "GA"; gene_type "lncRNA";\n' % n)
     out = str(tmp_path / "o.txt")
     from merantk.annotate.classify import classify_table
 
-    cfg = AnnotateConfig(gff=str(g), gtf=True, tab=str(tab), classify=True, out=out, structure=40, genome=fa,
-                         summary=str(tmp_path / "s"))
-    classify_table(cfg)
+    res = classify_table(AnnotateConfig(gff=str(g), gtf=True, tab=str(tab), classify=True, out=out, structure=60,
+                                        genome=fa, struct_temp=37, summary=str(tmp_path / "s")))
     rows = [ln.rstrip("\n").split("\t") for ln in open(out)]
-    assert rows[0][-2:] == ["struct_paired", "struct_pair_prob"]
-    stem_site, loop_site = rows[1], rows[2]
-    assert stem_site[-2] == "1" and float(stem_site[-1]) > 0.5
-    assert loop_site[-2] == "0" and float(loop_site[-1]) < 0.2
+    assert rows[0][-2:] == ["struct_unpaired", "struct_flag"]
+    assert [r[-1] for r in rows[1:]] == ["1", "0", "1"]  # at 37 degC the weak stem counts
+    assert (res["structure"].flagged, res["structure"].folded) == (2, 3)
+    # logo and motif classes without the flagged sites: 1 of the 3 sites is not flagged
+    pfm = [ln.split("\t") for ln in open(str(tmp_path / "s") + "_logo_unflagged_pfm.tsv").read().splitlines()[1:]]
+    assert [int(r[5]) for r in pfm] == [1] * 11 and pfm[5][2] == "1"  # n per position, the site base is C
+    assert sum(res["motifs_unflagged"].values()) == 1 and sum(res["motifs"].values()) == 3
+    assert os.path.getsize(str(tmp_path / "s") + "_logo_unflagged.png") > 0
+    hist = [ln.split("\t") for ln in open(str(tmp_path / "s") + "_annot_hist.tsv").read().splitlines()[1:]]
+    assert sum(int(y) for h, _, y in hist if h == "struct_unpaired") == 3
+    assert [r[1:] for r in hist if r[0] == "struct_flag_biotype"] == [["lncRNA", "50.0"], ["intergenic", "100.0"]]
 
 
 def test_logo_density_biotype(tmp_path):
@@ -206,3 +286,56 @@ def test_logo_density_biotype(tmp_path):
     hist = [ln.split("\t") for ln in open(prefix + "_annot_hist.tsv").read().splitlines()[1:]]
     assert {h for h, _, _ in hist} >= {"biotype", "metagene", "logo_A", "logo_U"}
     assert dict((x, int(y)) for h, x, y in hist if h == "biotype") == {"protein_coding": 3, "lncRNA": 1}
+
+
+def test_structure_controls(tmp_path):
+    import random
+
+    import pysam
+    import pytest
+    from conftest import write_fasta
+
+    from merantk.annotate.structure import StructSummary, control_sites
+
+    random.seed(3)
+    seq = "".join(random.choice("ACGT") for _ in range(3000))
+    fa = str(tmp_path / "r.fa")
+    write_fasta(fa, {"r": seq})
+    f = pysam.FastaFile(fa)
+    rc = str.maketrans("ACGT", "TGCA")
+    for strand in "+-":
+        # a C of the RNA, away from the ends, whose 3' bases are e.g. GG on the RNA
+        rna = seq if strand == "+" else seq.translate(rc)[::-1]
+        j = next(i for i in range(1000, 2000) if rna[i] == "C")
+        pos = j + 1 if strand == "+" else len(seq) - j
+        called = {("r", pos, strand)}
+        ctrl = control_sites(f, ("r", pos, strand), 5, 300, called)
+        assert ctrl == control_sites(f, ("r", pos, strand), 5, 300, called)  # reproducible
+        assert len(ctrl) == 5 and ("r", pos, strand) not in ctrl
+        for _, p, s in ctrl:
+            assert s == strand and abs(p - pos) <= 300
+            k = p - 1 if strand == "+" else len(seq) - p
+            assert rna[k] == "C" and rna[k + 1:k + 3] == rna[j + 1:j + 3]  # same 3' context
+    assert control_sites(f, ("x", 5, "+"), 5, 300, set()) == []
+    # enrichment: sites like their controls -> about 1; all sites flagged, a third of the controls -> 3
+    assert StructSummary.enrichment(30, 100, 150, 500)[0] == pytest.approx(1.0)
+    e = StructSummary.enrichment(100, 100, 100, 300)
+    assert e[0] == pytest.approx(3.0) and e[1] < 3 < e[2]
+    assert StructSummary.enrichment(0, 100, 10, 100) is None
+
+
+def test_structure_background_summary(tmp_path):
+    import pytest
+
+    pytest.importorskip("RNA")
+    fa, n, at = _structure_genome(tmp_path)
+    tab = tmp_path / "calls.txt"
+    tab.write_text(f"#SeqID\trefPos\trefStrand\nchr1\t{at['stable']}\t+\nchr1\t{at['single']}\t+\n")
+    prefix = str(tmp_path / "bg")
+    res = run_annotate(AnnotateConfig(tab=str(tab), out=str(tmp_path / "o.txt"), structure=60, genome=fa,
+                                      struct_background=3, struct_bg_window=200, summary=prefix))
+    assert res == 2
+    stats = {r.split("\t")[1]: r.split("\t")[2] for r in open(prefix + "_annot_stats.tsv").read().splitlines()[1:]}
+    assert int(stats["control Cs folded"]) > 0
+    hist = [ln.split("\t")[0] for ln in open(prefix + "_annot_hist.tsv").read().splitlines()[1:]]
+    assert "struct_unpaired_bg" in hist

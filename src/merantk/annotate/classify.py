@@ -21,6 +21,7 @@ from ..core import plots as P
 from ..core.io import open_text
 from ..core.report import Report
 from .annotate import FeatureIndex, _attrs
+from .structure import STRUCT_COLS, StructSummary, params_from, site_unpaired_bg, struct_columns, table_sites
 
 log = logging.getLogger("merantk.annotate")
 
@@ -270,48 +271,6 @@ class Snps:
         return False
 
 
-class Structure:
-    """Secondary structure around a site (ViennaRNA): the window of +-``w`` bases of the genome on the
-    strand of the RNA is folded; the site is *paired* in the minimum free energy structure, and its
-    pairing probability is that of the equilibrium ensemble. Splicing is not considered (genomic window)."""
-
-    _COMP = str.maketrans("ACGTacgt", "TGCAtgca")
-
-    def __init__(self, fasta: str, w: int):
-        try:
-            import RNA
-        except ImportError:
-            raise ValueError("--structure needs ViennaRNA (conda install -c bioconda viennarna)") from None
-        import pysam
-
-        self.RNA = RNA
-        self.fa = pysam.FastaFile(fasta)
-        self.w = w
-
-    def at(self, contig: str, pos: int, strand: str) -> tuple[int, float] | None:
-        if contig not in self.fa.references:
-            return None
-        n = self.fa.get_reference_length(contig)
-        a, b = max(0, pos - 1 - self.w), min(n, pos + self.w)
-        seq = self.fa.fetch(contig, a, b).upper()
-        i = pos - 1 - a
-        if strand == "-":
-            seq = seq.translate(self._COMP)[::-1]
-            i = len(seq) - 1 - i
-        seq = seq.replace("T", "U")
-        if len(seq) < 10 or set(seq) - set("ACGU"):
-            return None
-        fc = self.RNA.fold_compound(seq)
-        mfe, _ = fc.mfe()
-        paired = 1 if mfe[i] != "." else 0
-        fc.exp_params_rescale(fc.mfe()[1])
-        fc.pf()
-        bpp = fc.bpp()
-        k = i + 1  # 1-based
-        prob = sum(bpp[k][j] for j in range(k + 1, len(seq) + 1)) + sum(bpp[j][k] for j in range(1, k))
-        return paired, float(prob)
-
-
 _COMP = str.maketrans("ACGTacgt", "TGCAtgca")
 
 
@@ -332,9 +291,11 @@ def classify_table(cfg) -> dict:
     motifs = read_motifs(cfg.motifs or None)
     known = KnownSites(cfg.known_sites, cfg.chr_prefix_gff) if cfg.known_sites else None
     snps = Snps(cfg.snp_vcf) if cfg.snp_vcf else None
-    if cfg.structure and not cfg.genome:
-        raise ValueError("--structure needs the genome sequence: --genome FASTA")
-    struct = Structure(cfg.genome, cfg.structure) if cfg.structure else None
+    struct = params_from(cfg) if cfg.structure else None
+    svals, sbg = (site_unpaired_bg(list(table_sites(cfg.tab, cfg.chr_prefix)), cfg.genome, struct,
+                                   max(cfg.parallel, 1), cfg.struct_background, cfg.struct_bg_window)
+                  if struct else ([], []))
+    summ = StructSummary(struct) if struct else None
     out = open(cfg.out, "w") if cfg.out else None
     import sys
 
@@ -345,12 +306,14 @@ def classify_table(cfg) -> dict:
     if snps:
         cols.append("snp")
     if struct:
-        cols += ["struct_paired", "struct_pair_prob"]
+        cols += STRUCT_COLS
     regions: dict[str, int] = dict.fromkeys(REGIONS, 0)
     motif_n: dict[str, int] = {}
     meta_h = np.zeros(3 * META_BINS, np.int64)
     flank = max(int(getattr(cfg, "logo_flank", 5)), 0)
     logo = np.zeros((2 * flank + 1, 4), np.int64)
+    logo_u = np.zeros_like(logo)  # sites not flagged by --structure (struct_flag 0, or not folded)
+    motif_u: dict[str, int] = {}
     fa = None
     if cfg.genome:
         import pysam
@@ -360,7 +323,7 @@ def classify_table(cfg) -> dict:
     types: dict[str, int] = {}
     type_genes: dict[str, set] = {}
     type_region: dict[tuple[str, str], int] = {}
-    n = n_known = n_snp = n_paired = n_struct = 0
+    n = n_known = n_snp = 0
     ix = {"SeqID": 0, "refPos": 1, "refStrand": 2, "seqContext": 19}
     try:
         with open_text(cfg.tab) as fh:
@@ -387,18 +350,17 @@ def classify_table(cfg) -> dict:
                     s = snps.at(contig, pos)
                     n_snp += s
                     row.append("1" if s else "0")
-                if struct:
-                    r = struct.at(contig, pos, strand)
-                    if r is None:
-                        row += [".", "."]
-                    else:
-                        row += [str(r[0]), f"{r[1]:.3f}"]
-                        n_struct += 1
-                        n_paired += r[1] >= 0.5
+                flagged = False
+                if struct and summ:
+                    row += struct_columns(svals[n], struct)
+                    summ.add(svals[n], gtype if region != "intergenic" else "intergenic", sbg[n])
+                    flagged = svals[n] is not None and svals[n] < struct.max_unpaired
                 fh_out.write(line + "\t" + "\t".join(row) + "\n")
                 n += 1
                 regions[region] += 1
                 motif_n[mot] = motif_n.get(mot, 0) + 1
+                if not flagged:
+                    motif_u[mot] = motif_u.get(mot, 0) + 1
                 if meta is not None:
                     b = min(int(meta * META_BINS), 3 * META_BINS - 1)
                     meta_h[b] += 1
@@ -414,6 +376,8 @@ def classify_table(cfg) -> dict:
                     for i, ch in enumerate(ctx_seq):
                         if ch in "ACGT":
                             logo[i, "ACGT".index(ch)] += 1
+                            if not flagged:
+                                logo_u[i, "ACGT".index(ch)] += 1
     finally:
         if out:
             out.close()
@@ -421,7 +385,7 @@ def classify_table(cfg) -> dict:
            "logo": logo, "logo_offsets": list(range(-flank, flank + 1)), "types": types,
            "type_genes": {k: len(v) for k, v in type_genes.items()}, "type_region": type_region,
            "known": n_known if known else None, "snp": n_snp if snps else None,
-           "paired": (n_paired, n_struct) if struct else None}
+           "structure": summ, "logo_unflagged": logo_u if struct else None, "motifs_unflagged": motif_u}
     if cfg.summary:
         res["files"] = write_summary(cfg.summary, res, bool(cfg.no_plots))
     return res
@@ -461,10 +425,14 @@ def write_summary(prefix: str, res: dict, no_plots: bool = False) -> dict[str, s
             rep.add("sites overlapping known sites", res["known"], n or None, 1)
         if res["snp"] is not None:
             rep.add("sites overlapping a SNP", res["snp"], n or None, 1)
-    if res.get("paired"):
-        rep.section("Secondary structure")
-        rep.add("sites folded", res["paired"][1], n or None, 1)
-        rep.add("paired in the ensemble (pair probability >= 0.5)", res["paired"][0], res["paired"][1] or None, 1)
+    if res.get("structure"):
+        res["structure"].report(rep, n)
+        lu = res["logo_unflagged"]
+        if lu.sum():
+            rep.add("sites without struct_flag (logo, motifs of the sites not in a stable structure)",
+                    int(lu[len(lu) // 2].sum()), n or None, 1)
+            rep.add("information content at position 0, without flagged sites (bits)",
+                    float(L.information(lu)[len(lu) // 2]))
     if coding:
         rep.section("mRNA position (sites in mRNA)")
         for k, name in enumerate(("5'UTR", "CDS", "3'UTR")):
@@ -485,12 +453,21 @@ def write_summary(prefix: str, res: dict, no_plots: bool = False) -> dict[str, s
     dens = metagene_density(res["meta_vals"])
     if dens is not None:
         hist["metagene_density"] = [(f"{x:.3f}", float(y)) for x, y in zip(*dens, strict=True)]
+    if res.get("structure"):
+        hist.update(res["structure"].hists())
+        hist["motif_unflagged"] = sorted(res["motifs_unflagged"].items(), key=lambda kv: -kv[1])
+        for k, b in enumerate("ACGU"):
+            hist[f"logo_unflagged_{b}"] = [(off, int(res["logo_unflagged"][i][k]))
+                                           for i, off in enumerate(res["logo_offsets"])]
     for k, b in enumerate("ACGU"):
         hist[f"logo_{b}"] = [(off, int(logo[i][k])) for i, off in enumerate(res["logo_offsets"])]
     files = {"stats": rep.write_tsv(prefix + "_annot_stats.tsv"),
              "hist": P.write_hist(prefix + "_annot_hist.tsv", hist)}
     if logo.sum():
         files["logo_pfm"] = L.write_pfm(prefix + "_logo_pfm.tsv", logo, res["logo_offsets"])
+    lu = res.get("logo_unflagged")
+    if lu is not None and lu.sum():
+        files["logo_unflagged_pfm"] = L.write_pfm(prefix + "_logo_unflagged_pfm.tsv", lu, res["logo_offsets"])
     if not no_plots:
         png = _plot(prefix + "_annot_stats.png", res)
         if png:
@@ -498,18 +475,23 @@ def write_summary(prefix: str, res: dict, no_plots: bool = False) -> dict[str, s
         lp = _plot_logo(prefix + "_logo.png", res)
         if lp:
             files["logo"] = lp
+        if lu is not None:
+            lp = _plot_logo(prefix + "_logo_unflagged.png", res, "logo_unflagged",
+                            "Sequence logo of the m5C sites not in a stable structure")
+            if lp:
+                files["logo_unflagged"] = lp
     return files
 
 
-def _plot_logo(path: str, res: dict) -> str | None:
+def _plot_logo(path: str, res: dict, key: str = "logo", heading: str = "Sequence logo of the m5C sites") -> str | None:
     plt = P.pyplot()
-    if plt is None or not res["logo"].sum():
+    counts = res[key]
+    if plt is None or not counts.sum():
         return None
-    fig, ax = plt.subplots(figsize=(max(4.5, 0.55 * len(res["logo"])), 3), dpi=110, layout="constrained")
+    fig, ax = plt.subplots(figsize=(max(4.5, 0.55 * len(counts)), 3), dpi=110, layout="constrained")
     fig.patch.set_facecolor(P.SURFACE)
     P.style(ax)
-    L.draw_logo(ax, res["logo"], res["logo_offsets"], "Sequence logo of the m5C sites",
-                f"{int(res['logo'][len(res['logo']) // 2].sum()):,} sites")
+    L.draw_logo(ax, counts, res["logo_offsets"], heading, f"{int(counts[len(counts) // 2].sum()):,} sites")
     return P.save(fig, path)
 
 
@@ -517,8 +499,12 @@ def _plot(path: str, res: dict) -> str | None:
     plt = P.pyplot()
     if plt is None or not res["sites"]:
         return None
-    fig, ax = P.figure(plt, [["reg", "bio"], ["meta", "dens"], ["logo", "bioreg"]], "Annotation of the sites",
-                       (12, 10.5), [1, 1, 1])
+    summ = res.get("structure")
+    mosaic = [["reg", "bio"], ["meta", "dens"], ["logo", "bioreg"]] + ([["struct", "structbio"]] if summ else [])
+    fig, ax = P.figure(plt, mosaic, "Annotation of the sites", (12, 10.5 + (3.5 if summ else 0)), [1] * len(mosaic))
+    if summ:
+        summ.plot_hist(ax["struct"])
+        summ.plot_groups(ax["structbio"])
     items = [(r, 100.0 * res["regions"][r] / res["sites"]) for r in REGIONS if res["regions"][r]]
     P.hbars(ax["reg"], items, "Region of the sites", "% of sites")
 

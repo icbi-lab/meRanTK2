@@ -23,6 +23,16 @@ Highlights over 1.3.1:
   prefilter), replicate agreement, and volcano/scatter/biotype plots with gene labels.
 - **`merantk annotate --classify`**: gene biotype statistics and plots, a metagene density curve
   along the mRNA, and a sequence logo of the m5C site context.
+- **`merantk annotate --structure`**: the unpaired probability of every site, folded at the bisulfite
+  temperature (ViennaRNA, ±W window centred on the site), and a `struct_flag` for sites in a stable
+  stem, which are candidates for incomplete conversion. It works on a call table without a GTF and
+  runs in parallel (`-p`).
+  With `--classify --summary` the sequence logo and the motif classes are also made without the flagged
+  sites (`_logo_unflagged.png`).
+  `--struct-background K` folds K matched control Cs per site and reports the expected flag rate and the
+  enrichment of flagged sites over it. **`merantk util struct-calibrate`** measures how well the flag
+  separates real sites from artefacts with a knockout (AUC, flagged share per threshold, recommended
+  threshold).
 - **Robustness**: a worker-pool replacement that detects a killed (e.g. out-of-memory) aligner or
   calling worker instead of hanging.
 - **`--gene-conv-rate` without a GTF**: meRanT (transcriptome/bowtie2) alignments carry their gene

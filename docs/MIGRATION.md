@@ -418,6 +418,7 @@ with counts tables, and that BH over all tests does not call more than expected 
 ### meRanAnnotate: site classification (new)
 
 `merantk annotate --classify` adds gene, biotype, region (CDS / UTRs / non-coding exon / intron /
-intergenic), mRNA position, motif class, known-site and SNP flags and, optionally (ViennaRNA), the
-secondary structure around the site; `--summary` writes a table, histograms and a plot. The plain
+intergenic), mRNA position, motif class, known-site and SNP flags and, optionally (ViennaRNA,
+`--structure`, also without `--classify`), a flag for sites in a stable secondary structure, which can
+resist conversion; `--summary` writes a table, histograms and a plot. The plain
 annotation of meRanAnnotate is unchanged (section 10.1 of USAGE.md).
