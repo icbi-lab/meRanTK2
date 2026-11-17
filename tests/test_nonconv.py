@@ -4,6 +4,7 @@ import os
 
 import numpy as np
 import pysam
+import pytest
 from conftest import write_bam, write_fasta
 from scipy.stats import binom
 
@@ -253,3 +254,54 @@ def test_gene_conv_rate_zg(tmp_path):
     assert crows["21"]["geneName"] == "GA" and crows["151"]["geneName"] == "GB"
     assert abs(float(crows["21"]["CR"]) - cr["GA"]) < 1e-3  # counts.txt rounds CR to 3 significant digits
     assert abs(float(crows["151"]["CR"]) - cr["GB"]) < 1e-3
+
+
+def test_fisher_against_background_counts(tmp_path):
+    """--fisher tests a per-site background (gene, local window) against its observed counts, not against
+    floor(cov * background), which rounds a background of a few per mille to 0 unconverted Cs; the global
+    --conversion-rate keeps the expected counts (meRanTK 1.x)."""
+    from scipy.stats import fisher_exact
+
+    ref = list("ATTAG" * 40)
+    cs = list(range(20, 180, 10))  # 16 reference Cs, the target in the middle
+    for p in cs:
+        ref[p] = "C"
+    ref = "".join(ref)
+    target = cs[8]
+    reads = []
+    for i in range(40):  # target unconverted in 12/40 reads, the other Cs in 2/40 reads each (5%)
+        unconv = ({target} if i < 12 else set()) | {p for k, p in enumerate(cs) if p != target and (i + k) % 20 == 0}
+        seq = "".join(("C" if p in unconv else "T") if ref[p] == "C" else ref[p] for p in range(10, 190))
+        reads.append({"name": f"r{i}", "flag": 0, "ref": "chr1", "pos": 10, "seq": seq, "qual": 40})
+    fa = str(tmp_path / "ref.fa")
+    write_fasta(fa, {"chr1": ref})
+    bam = str(tmp_path / "x.bam")
+    write_bam(bam, [("chr1", len(ref))], reads)
+    gtf = str(tmp_path / "g.gtf")
+    with open(gtf, "w") as fh:
+        fh.write(f'chr1\tt\tgene\t1\t{len(ref)}\t.\t+\t.\tgene_id "g1"; gene_name "G1";\n')
+
+    def p_state(tag, **kw):
+        out = str(tmp_path / f"{tag}.txt")
+        run_call(CallConfig(bam=bam, fasta=fa, out=out, gref=True, min_cov=10, min_c=3, conversion_rate=0.99,
+                            min_meth_rate=0.1, fisher=True, c_cutoff=20, **kw), out=open(os.devnull, "w"))
+        with open(out) as fh:
+            hdr = fh.readline().lstrip("#").rstrip("\n").split("\t")
+            rows = {int(r[1]): dict(zip(hdr, r, strict=False)) for r in (ln.rstrip("\n").split("\t") for ln in fh)}
+        return float(rows[target + 1]["p-value_mState"])
+
+    site = [[12, 28]]
+    other = 2 * (len(cs) - 1)  # unconverted Cs at the other reference Cs (each C: 2 of 40 reads)
+    # global conversion rate: expected counts floor(40 * 0.01) = 0, as in meRanTK 1.x
+    assert p_state("global") == pytest.approx(fisher_exact(site + [[0, 40]])[1], rel=1e-5)
+    # gene background: the gene's counts without the site's own
+    g = p_state("gene", gtf=gtf, gene_conv_rate=True)
+    assert g == pytest.approx(fisher_exact(site + [[other, 40 * (len(cs) - 1) - other]])[1], rel=1e-5)
+    # local window (+-25 bases: the two reference Cs on either side), its 5% exceeds the global 1%
+    win = [p for p in cs if p != target and abs(p - target) <= 25]
+    lc = 2 * len(win)
+    loc = p_state("local", local_bg=25, local_bg_min=20)
+    assert loc == pytest.approx(fisher_exact(site + [[lc, 40 * len(win) - lc]])[1], rel=1e-5)
+    # the expected-count row has only cov observations, the gene background 600: despite its higher rate
+    # (5% vs 1%) the test against it is the more powerful one
+    assert g < p_state("global")

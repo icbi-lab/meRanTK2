@@ -244,6 +244,16 @@ being reverse complemented into dovetailing pairs. 84% of the Perl FDR 0.01 site
     * Mate 1 and mate 2 may have different lengths (`-rl 151,141`). Perl applied one length to
       both mates.
     * An explicit `-rl N` behaves as before.
+18. **Fisher's exact test with a gene-specific conversion rate (`-fet -gcr`).** Perl tested every
+    site against the expected counts int(cov × (1 − CR)) and cov minus that, also when CR was the
+    gene's rate. Gene non-conversion rates are typically a few per mille, so below a coverage of a
+    few hundred the expected row was 0 unconverted Cs whatever the gene's rate, and the gene rate
+    did not reach the test. The site is now tested against the gene's observed unconverted and
+    converted Cs (its own counts excluded). With well covered genes this is more powerful than the
+    expected row of only cov observations, so more sites can be significant: the expected row also
+    acted as a hidden threshold of about 8 unconverted Cs. Raise `--min-c` (8 restores the 1.x
+    stringency, see USAGE.md "Statistics"). The global `-cr` without `-gcr` keeps the expected row.
+    The new `--local-bg` window is tested the same way.
 
 ### Aligners (meRanT, meRanGh, meRanGs)
 

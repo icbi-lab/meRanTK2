@@ -280,6 +280,16 @@ def _local_nonconv(cnt, cntL, cntR, s, rb_ext, W, min_obs, aza) -> np.ndarray:
     """Local non-conversion rate per chunk position on strand ``s``: C / (C + converted) over the
     reference Cs within +-W bases of the position, the position itself excluded; NaN with fewer than
     ``min_obs`` observations. ``rb_ext``: strand oriented reference of flank, chunk, flank."""
+    wn, wd = _local_counts(cnt, cntL, cntR, s, rb_ext, W, aza)
+    out = np.full(wn.shape[0], np.nan)
+    ok = wd >= min_obs
+    out[ok] = wn[ok] / wd[ok]
+    return out
+
+
+def _local_counts(cnt, cntL, cntR, s, rb_ext, W, aza) -> tuple[np.ndarray, np.ndarray]:
+    """Unconverted Cs and all observations (C + converted) over the reference Cs within +-W bases of
+    each chunk position on strand ``s``, the position itself excluded (see _local_nonconv)."""
     conv = G if aza else T
     c_ext = np.concatenate([cntL[:, s, C], cnt[:, s, C], cntR[:, s, C]]).astype(np.int64)
     o_ext = np.concatenate([cntL[:, s, conv], cnt[:, s, conv], cntR[:, s, conv]]).astype(np.int64)
@@ -291,12 +301,7 @@ def _local_nonconv(cnt, cntL, cntR, s, rb_ext, W, min_obs, aza) -> np.ndarray:
     j = np.arange(cnt.shape[0]) + cntL.shape[0]
     lo = np.maximum(j - W, 0)
     hi = np.minimum(j + W + 1, num.shape[0])
-    wn = cn[hi] - cn[lo] - num[j]
-    wd = cd[hi] - cd[lo] - den[j]
-    out = np.full(j.shape[0], np.nan)
-    ok = wd >= min_obs
-    out[ok] = wn[ok] / wd[ok]
-    return out
+    return cn[hi] - cn[lo] - num[j], cd[hi] - cd[lo] - den[j]
 
 
 INTERGENIC = "*intergenic*"  # row of the gene conversion rate table for Cs outside of genes
@@ -503,8 +508,13 @@ def process_chunk(chunk: tuple[str, int, int]) -> dict:
             cgene = np.full(idx.size, -1, np.int64)
         if cfg.local_bg > 0:
             rb_ext = ref_e if s == 0 else np.where(ref_e < 4, 3 - ref_e, 4).astype(np.uint8)
-            lnc = _local_nonconv(cnt, cntL, cntR, s, rb_ext, cfg.local_bg, cfg.local_bg_min, aza)[idx]
+            wn, wd = _local_counts(cnt, cntL, cntR, s, rb_ext, cfg.local_bg, aza)
+            wn, wd = wn[idx], wd[idx]
+            lnc = np.full(idx.size, np.nan)
+            ok = wd >= cfg.local_bg_min
+            lnc[ok] = wn[ok] / wd[ok]
         else:
+            wn = wd = np.zeros(idx.size, np.int64)
             lnc = np.full(idx.size, np.nan)
         cand_parts.append({
             "pos": idx + cs + 1,
@@ -525,6 +535,11 @@ def process_chunk(chunk: tuple[str, int, int]) -> dict:
             "gene": gn,
             "cgene": cgene,
             "local_nc": lnc,
+            "local_c": wn,
+            "local_ct": wd,
+            # what the site itself added to its gene's (or the intergenic) conversion counts
+            "site_c": np.where(isC[idx], cC[idx], 0),
+            "site_ct": np.where(isC[idx], (cC + cT)[idx], 0),
         })
     if cand_parts:
         res["cands"] = _merge_parts(cand_parts)
@@ -1012,11 +1027,20 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
         n = len(cd["pos"])
         cr = np.full(n, cfg.conversion_rate, dtype=np.float64)
         ns = cd["need_stats"]
+        # observed background counts (unconverted Cs, all observations) behind a per-site background,
+        # for --fisher; -1: none (the global --conversion-rate, tested against expected counts)
+        bg_c = np.full(n, -1, dtype=np.int64)
+        bg_ct = np.full(n, -1, dtype=np.int64)
         if cfg.gene_conv_rate:
             # cgene is an int gene id (--gtf, -1: intergenic) or a gene name (--zg, "-": no gene)
             for i in np.flatnonzero(ns):
                 g = cd["cgene"][i]
-                cr[i] = 1 - gene_rate.get(g if isinstance(g, str) else int(g), inter_rate)
+                g = g if isinstance(g, str) else int(g)
+                cr[i] = 1 - gene_rate.get(g, inter_rate)
+                c_, ct_ = gene_acc[g] if g in gene_rate else inter
+                # the site's own counts are part of its gene's sums: test against the rest
+                bg_c[i] = max(c_ - int(cd["site_c"][i]), 0)
+                bg_ct[i] = max(ct_ - int(cd["site_ct"][i]), 0)
         lnc = np.asarray(cd["local_nc"], dtype=np.float64)
         if cfg.local_bg > 0:
             # the larger of the gene (or global) and the local non-conversion rate is the background
@@ -1024,6 +1048,8 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
             n_local_higher += int(use.sum())
             n_local_sites += int((ns & ~np.isnan(lnc)).sum())
             cr[use] = 1 - lnc[use]
+            bg_c[use] = cd["local_c"][use]
+            bg_ct[use] = cd["local_ct"][use]
         lci = np.full(n, np.nan)
         uci = np.full(n, np.nan)
         pv = np.full(n, np.nan)
@@ -1034,6 +1060,7 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
             cv = cd["coverage"][ns]
             mn = cd["meth_nr"][ns]
             crs = cr[ns]
+            bgc, bgct = bg_c[ns], bg_ct[ns]
             lo, hi = st.wilson_ci95(mr, cv)
             p_ = np.full(mr.shape[0], np.nan)
             rp_ = np.full(mr.shape[0], np.nan)
@@ -1048,8 +1075,16 @@ def run_call(cfg: CallConfig, out=sys.stdout) -> dict:
                 mfc = st.max_false_cs(mr[w], cv[w], mn[w], cfg.error_interval)
                 rp_[w] = np.maximum(st.binom_sf(mfc, mn[w], 1 - crs[w]), 0.0)
                 if cfg.fisher:
-                    exp_meth = np.floor(cv[w] * (1 - crs[w])).astype(np.int64)
-                    p_[w] = st.fisher_two_sided(mn[w], cv[w] - mn[w], exp_meth, cv[w] - exp_meth)
+                    # a per-site background (gene, local) is tested against its observed counts; the
+                    # global conversion rate against the expected counts floor(cov * (1 - CR)) (1.x),
+                    # which would round small per-site backgrounds away
+                    obs = w & (bgct > 0)
+                    exp = w & ~obs
+                    if exp.any():
+                        exp_meth = np.floor(cv[exp] * (1 - crs[exp])).astype(np.int64)
+                        p_[exp] = st.fisher_two_sided(mn[exp], cv[exp] - mn[exp], exp_meth, cv[exp] - exp_meth)
+                    if obs.any():
+                        p_[obs] = st.fisher_two_sided(mn[obs], cv[obs] - mn[obs], bgc[obs], bgct[obs] - bgc[obs])
                 elif cfg.legacy_binom:
                     p_[w] = st.binom_sf(mn[w], cv[w], 1 - crs[w])
                 else:

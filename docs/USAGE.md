@@ -614,7 +614,8 @@ observations, strand specific). If this local non-conversion rate is higher than
 then ask whether the site is methylated *relative to its neighbourhood*. The column `CR` shows the
 conversion rate used; the extra last column `localNC` shows the local non-conversion rate (empty
 when the window had too few observations). The summary counts the sites for which the local
-background was higher.
+background was higher. With `--fisher` such a site is tested against the window's observed counts,
+so a small window weighs less than a gene with many observations.
 
 **Original read length (`--read-length auto`).** The BAM file does not record how long the reads
 were before trimming. meRanCall estimates it as the longest read (sequence plus hard clipped bases)
@@ -659,9 +660,25 @@ For M and MV sites:
 
 * **95% confidence interval:** Wilson score interval of the methylation rate.
 * **`p-value_mState`**, the probability that the observed Cs are only unconverted Cs:
-  * With `--conversion-rate CR`: binomial test P(X ≥ C) for X ~ Bin(coverage, 1-CR). With
-    `--fisher`, Fisher's exact test against the expected number of unconverted Cs instead.
+  * With `--conversion-rate CR`: binomial test P(X ≥ C) for X ~ Bin(coverage, 1-CR).
     `--legacy-binom` uses P(X > C), as meRanTK 1.x did.
+  * With `--fisher`, Fisher's exact test of the site's unconverted and converted Cs instead:
+    * against the observed counts of the background where it is per site: the gene's (or the
+      intergenic) Cs with `--gene-conv-rate`, the site's own counts excluded, or the window's Cs
+      where `--local-bg` replaced it;
+    * against the expected counts floor(coverage · (1-CR)) and coverage minus that for the global
+      `--conversion-rate`, as meRanTK 1.x did for every site. The expected row rounds a background
+      below 1/coverage to 0 unconverted Cs and, holding only `coverage` observations, is less
+      powerful than a test against a well estimated background.
+    * **Set `--min-c` with `--gene-conv-rate --fisher`.** The 1.x expected row acted as a hidden
+      evidence threshold: with a background that rounds to 0, a site needs about 8 unconverted Cs to
+      reach FDR 0.01. Against a gene's observed counts (per mille non-conversion, thousands of
+      observations) 3 Cs in 20 reads are already highly significant, so `--min-c` becomes the
+      effective evidence threshold. Non-conversion clusters in patches, so the per-site binomial
+      background is optimistic for sites with few Cs. On two real samples (HeLa, mouse ESC; FDR 0.01)
+      `--min-c 3` gave 3,177 and 3,303 calls instead of 669 and 1,172 with the 1.x test, and the extra
+      sites (median 4 Cs) were confirmed by an independent ultrafast-bisulfite HeLa data set at 29%
+      against 77%. `--min-c 8` kept every 1.x call and gave 841 and 1,310 calls (72% confirmed).
   * Without a conversion rate: Fisher's exact test against the expected base calling error
     (10^(-Q/10) · 0.25 at Q = `--min-base-qual`).
 * **`p-value_mRate`** (Barturen et al. 2013): the probability that the true methylation rate is
