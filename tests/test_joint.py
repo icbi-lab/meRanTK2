@@ -147,3 +147,26 @@ def test_gene_symbols(tmp_path):
                np.zeros((2, 1), int), np.zeros((2, 1), int), np.zeros((2, 1)))
     gene_symbols(c, JointConfig(design="", gtf=str(g)))
     assert c.gene == ["Septin1", "ENSG9"]
+
+
+def test_consensus_tests_only_reference_c(tmp_path):
+    from merantk.joint.joint import consensus
+    sites = [("chr1", 100, "+"), ("chr1", 200, "+"), ("chr1", 300, "-")]
+    rows = []
+    for j in range(2):
+        f = tmp_path / f"S{j}.txt"
+        with open(f, "w") as fh:
+            fh.write("#SeqID\trefPos\trefStrand\trefBase\tcov\tC_count\tconv_count\tcoverage\tCR\tlocalNC\tgeneName\n")
+            for (contig, pos, strand), rb in zip(sites, "CTA", strict=True):
+                fh.write(f"{contig}\t{pos}\t{strand}\t{rb}\t50\t20\t30\t50\t9.900e-01\tnan\tg\n")
+        rows.append((f"S{j}", "A", f.name))
+    d = tmp_path / "design.tsv"
+    d.write_text("sample\tgroup\tcounts\n" + "".join("\t".join(r) + "\n" for r in rows))
+    c = read_counts(read_design(str(d)))
+    r = consensus(c, "A", JointConfig(design=str(d)))
+    assert r["called"].tolist() == [True, False, False] and np.isnan(r["p"][1:]).all()
+    r = consensus(c, "A", JointConfig(design=str(d), non_c_ref=True))
+    assert r["called"].all()
+    res = run_joint(JointConfig(design=str(d), out_dir=str(tmp_path / "j"), no_plots=True), out=open(os.devnull, "w"))
+    stats = {ln.split("\t")[1]: ln.split("\t")[2] for ln in open(res["files"]["stats"]).read().splitlines()[1:]}
+    assert stats["A: not tested, reference base not C"] == "2"

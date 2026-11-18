@@ -416,7 +416,8 @@ Replicate-aware analysis on the counts of all samples at the union of the called
 (`merantk call --counts-only`): pooled consensus calls per group and differential methylation with a
 beta-binomial model (shrunken per-site dispersion, Wald test with a t distribution, independent
 filtering on the coverage). It complements `merantk compare` (CMH test, unchanged); see section 9.1 of
-USAGE.md. Covariates are not supported yet.
+USAGE.md. Covariates are not supported yet. The consensus tests only sites whose reference base is a C
+(`--non-c-ref` restores the earlier behaviour of also testing MV sites, a C read at a reference T/A/G).
 
 ### merantk compare: complete comparison (new)
 

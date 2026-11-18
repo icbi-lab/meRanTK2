@@ -46,6 +46,7 @@ class JointConfig:
     min_meth_rate_rep: float = 0.05  # ... and this methylation rate
     min_rep: int = 2  # supporting replicates (at most the number of replicates of the group)
     fdr: float = 0.05
+    non_c_ref: bool = False  # also call sites whose reference base (on the site's strand) is not a C
     default_nonconv: float = 0.01  # background where the counts file has none (no conversion rate)
     # differential methylation
     min_cov_group: int = 10  # pooled coverage required in both groups
@@ -160,13 +161,23 @@ def consensus(c: Counts, group: str, cfg: JointConfig) -> dict[str, np.ndarray]:
         rrate = np.where(n > 0, m / np.where(n > 0, n, 1), 0.0)
     rep_sup = ((n >= cfg.min_cov_rep) & (rrate >= cfg.min_meth_rate_rep) & (m >= 1)).sum(axis=1)
     tested = (cfg.min_cov <= N) & (cfg.min_c <= M) & (rate >= cfg.min_meth_rate)
+    ref_c = ref_is_c(c)
+    if not cfg.non_c_ref:
+        tested &= ref_c
     p = np.full(N.shape, np.nan)
     p[tested] = st.binom_upper(M[tested], N[tested], bg[tested])
     padj = st.bh_full(p)
     need = min(cfg.min_rep, len(cols))
     called = tested & (padj <= cfg.fdr) & (rep_sup >= need)
     return {"cols": np.asarray(cols), "M": M, "N": N, "rate": rate, "bg": bg, "rep_cov": rep_cov,
-            "rep_sup": rep_sup, "p": p, "padj": padj, "called": called, "tested": tested}
+            "rep_sup": rep_sup, "p": p, "padj": padj, "called": called, "tested": tested, "ref_c": ref_c}
+
+
+def ref_is_c(c: Counts) -> np.ndarray:
+    """Sites whose reference base on their strand is a C (or unknown: counts without a refBase column).
+    At any other base (call state MV, mostly a reference T read as C) an unconverted C is not evidence of
+    m5C: a variant, or a sequencing error that turns a converted T into a C."""
+    return np.array([b.upper() in ("C", "N") for b in c.refbase], bool)
 
 
 def gene_symbols(c: Counts, cfg: JointConfig) -> None:
@@ -309,6 +320,9 @@ def run_joint(cfg: JointConfig, out=None) -> dict:
         r = consensus(c, g, cfg)
         files[f"consensus_{g}"] = write_consensus(c, g, r, cfg)
         rep.add(f"{g}: sites covered", int((r["N"] > 0).sum()))
+        if not cfg.non_c_ref:
+            rep.add(f"{g}: not tested, reference base not C", int(((r["N"] > 0) & ~r["ref_c"]).sum()),
+                    int((r["N"] > 0).sum()) or None, 1)
         rep.add(f"{g}: tested (>= {cfg.min_cov} reads, >= {cfg.min_c} Cs, rate >= {cfg.min_meth_rate:g})",
                 int(r["tested"].sum()), int((r["N"] > 0).sum()) or None, 1)
         rep.add(f"{g}: called (FDR {cfg.fdr:g}, >= {min(cfg.min_rep, sizes[g])} supporting replicates)",

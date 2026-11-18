@@ -947,6 +947,14 @@ mean of the non-conversion rates `CR` of the replicates, `--default-nonconv` whe
 `p-value_adj`; it is *called* (`called` = 1) with `p-value_adj` ≤ `--fdr` and at least `--min-rep`
 (at most the group size) supporting replicates, which are replicates with at least `--min-cov-rep`
 reads and a rate of `--min-meth-rate-rep`. The table lists the counts of every replicate.
+Only sites whose reference base on their strand is a C are tested (`refBase` C; counts files without
+a `refBase` column are not filtered). The union of the called sites also holds the calls of state MV
+(section 8): a C read where the reference has a T (or A/G). Bisulfite conversion cannot make a C out
+of a T, so such a site is a variant (where a methylated C cannot be told from the variant itself) or a
+sequencing error (for example the Illumina errors after GG, which turn a T into a C). On real HeLa data (Huang et al. 2019) a third of the
+consensus calls were such sites (83% with GG directly 5'), none of them supported by UBS-seq and 4%
+lower in the NSUN2 knockout (42% of all calls).
+`--non-c-ref` tests them again (as before).
 
 **Differential methylation** (`diff_<A>_vs_<B>.tsv`). The sites with at least `--min-cov-group` pooled
 reads in both groups are tested. The model has one methylation rate per group and an
@@ -977,6 +985,7 @@ modelled yet.
 | `--min-cov`, `--min-c`, `--min-meth-rate` | 20, 3, 0.1 | Consensus: pooled coverage, unconverted Cs, rate. |
 | `--min-cov-rep`, `--min-meth-rate-rep`, `--min-rep` | 5, 0.05, 2 | A replicate supports a site with this coverage and rate; replicates required. |
 | `--fdr` | 0.05 | Consensus FDR. |
+| `--non-c-ref` | off | Consensus: also test sites whose reference base is not a C (state MV). |
 | `--default-nonconv` | 0.01 | Non-conversion rate where the counts have no `CR`. |
 | `--min-cov-group` | 10 | Differential: pooled coverage required in both groups. |
 | `--diff-fdr`, `--min-diff` | 0.05, 0.1 | Differential: FDR and minimum difference of the rates. |

@@ -38,6 +38,10 @@ OPTS = [
     Opt("min_rep", ["--min-rep"], [], "Consensus: supporting replicates required (at most the group size).",
         type=int, default=2),
     Opt("fdr", ["--fdr"], [], "Consensus: FDR level.", type=float, default=0.05),
+    Opt("non_c_ref", ["--non-c-ref"], [], "Consensus: also call sites whose reference base on the site's strand "
+        "is not a C (call state MV, e.g. a reference T read as C). Default: only reference Cs are tested; an "
+        "unconverted C at another base is a variant or a sequencing error, not evidence of m5C.",
+        action="store_true"),
     Opt("default_nonconv", ["--default-nonconv"], [], "Non-conversion rate where the counts have no conversion "
         "rate.", type=float, default=0.01),
     Opt("min_cov_group", ["--min-cov-group"], [], "Differential: minimum pooled coverage in both groups.",
