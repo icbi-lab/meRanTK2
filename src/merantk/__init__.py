@@ -3,7 +3,7 @@
 import os as _os
 import tempfile as _tempfile
 
-__version__ = "2.0.0rc1"
+__version__ = "2.0.0rc2"
 
 # numba caches compiled kernels next to the sources; in read-only installs (containers, shared
 # environments) use a per-user directory in TMPDIR instead (must be set before numba is imported)

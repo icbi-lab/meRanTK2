@@ -3,7 +3,7 @@
 meRanTK, the *methylated RNA analysis Tool Kit*, aligns RNA bisulfite sequencing (RNA-BSseq) and
 Aza-IP reads and calls 5-methylcytosine (m5C) sites. This repository is **meRanTK 2**, a from-scratch
 Python rewrite of [meRanTK 1.x](https://github.com/icbi-lab/meRanTK) (Perl), with new statistics,
-plots and calling filters; see [docs/MIGRATION.md](docs/MIGRATION.md) for what changed and why.
+plots and calling filters; see [docs/MIGRATION.md](https://github.com/icbi-lab/meRanTK2/blob/main/docs/MIGRATION.md) for what changed and why.
 
 | command | purpose |
 |---|---|
@@ -29,6 +29,10 @@ pip install .
 merantk --version
 ```
 
+The Python package alone is on PyPI (`pip install merantk`; a pre-release needs `--pre` or the exact
+version); the aligners (STAR, HISAT2, Bowtie2), samtools and ViennaRNA are not pip packages, install
+them with conda as above.
+
 `merantk.def` builds an Apptainer/Singularity image (`apptainer build merantk.sif merantk.def`).
 
 ## Quick start
@@ -44,7 +48,7 @@ merantk call -s out/sample_sorted.bam -f genome.fa --gref -o out/m5C.txt -p 8 \
     --conversion-rate 0.99 --min-cov 10 --fdr 0.05 --bed63 --seq-context 5
 ```
 
-See [docs/USAGE.md](docs/USAGE.md) for the full guide (all commands, options, output formats,
+See [docs/USAGE.md](https://github.com/icbi-lab/meRanTK2/blob/main/docs/USAGE.md) for the full guide (all commands, options, output formats,
 the calling filters, `merantk compare`/`merantk joint`, and `merantk annotate`'s biotype, density
 and sequence-logo output).
 
@@ -67,4 +71,4 @@ Rieder D, Amort T, Kugler E, Lusser A, Trajanoski Z. meRanTK: methylated RNA ana
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE).
+GPL-3.0-or-later, see [LICENSE](https://github.com/icbi-lab/meRanTK2/blob/main/LICENSE).

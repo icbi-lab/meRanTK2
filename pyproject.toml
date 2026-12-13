@@ -48,6 +48,10 @@ meRanAnnotate = "merantk.cli.legacy:meRanAnnotate"
 [tool.hatch.version]
 path = "src/merantk/__init__.py"
 
+[tool.hatch.build.targets.sdist]
+# the 1.x fixture data (testdata/, ~110 MB) is for the golden tests in a git checkout, not for the package
+exclude = ["testdata", "golden"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/merantk"]
 
