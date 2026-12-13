@@ -21,6 +21,29 @@ The original Perl command lines still work unchanged, e.g.
 
 ## Install
 
+### From PyPI
+
+```bash
+pip install merantk                      # Python >= 3.10; pulls pysam, numpy, numba, scipy
+pip install 'merantk[plot,fast]'         # + matplotlib (m-bias plots) and isal (faster gzip)
+merantk --version
+```
+
+While 2.0 is in pre-release, pip only picks it with `--pre` or the exact version
+(`pip install merantk==2.0.0rc2`).
+
+pip installs the Python package only. The external tools are not pip packages and must be on `PATH`:
+the aligners (STAR, HISAT2, Bowtie2, whichever you use) and samtools; ViennaRNA (Python module `RNA`)
+is needed only for `merantk annotate --structure`. For example, with conda:
+
+```bash
+conda create -n merantk -c conda-forge -c bioconda python=3.12 samtools star hisat2 bowtie2 viennarna
+conda activate merantk
+pip install merantk
+```
+
+### From source
+
 ```bash
 git clone https://github.com/icbi-lab/meRanTK2 && cd meRanTK2
 conda env create -f environment.yml      # Python, pysam, numpy, numba, scipy, matplotlib, aligners
@@ -28,10 +51,6 @@ conda activate merantk-py
 pip install .
 merantk --version
 ```
-
-The Python package alone is on PyPI (`pip install merantk`; a pre-release needs `--pre` or the exact
-version); the aligners (STAR, HISAT2, Bowtie2), samtools and ViennaRNA are not pip packages, install
-them with conda as above.
 
 `merantk.def` builds an Apptainer/Singularity image (`apptainer build merantk.sif merantk.def`).
 
