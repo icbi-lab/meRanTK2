@@ -10,3 +10,4 @@ dist/
 /testdata/results/
 .venv/
 CLAUDE.md
+.nf-test.log
