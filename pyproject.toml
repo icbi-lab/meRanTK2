@@ -33,7 +33,7 @@ dev = ["pytest>=7", "ruff", "mypy", "matplotlib>=3.7"]
 Homepage = "https://github.com/icbi-lab/meRanTK2"
 Repository = "https://github.com/icbi-lab/meRanTK2"
 Documentation = "https://github.com/icbi-lab/meRanTK2/blob/main/docs/USAGE.md"
-"Predecessor (Perl, meRanTK 1.x)" = "https://github.com/icbi-lab/meRanTK"
+"Predecessor meRanTK 1.x (Perl)" = "https://github.com/icbi-lab/meRanTK"
 
 [project.scripts]
 merantk = "merantk.cli.main:main"
